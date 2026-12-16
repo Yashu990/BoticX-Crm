@@ -357,6 +357,20 @@ begin
   update public.employees
      set user_id = new.id
    where user_id is null and lower(email) = lower(new.email);
+
+  -- Bootstrap: the very first login created while no super admin exists becomes the
+  -- super admin (an employee record is created for it if HR hasn't added one yet).
+  if new.email is not null
+     and not exists (select 1 from public.user_roles where role = 'super_admin') then
+    if not exists (select 1 from public.employees where user_id = new.id) then
+      insert into public.employees (first_name, email, date_of_joining, region_id, user_id)
+      values (coalesce(nullif(new.raw_user_meta_data ->> 'full_name', ''),
+                       initcap(replace(split_part(new.email, '@', 1), '.', ' '))),
+              lower(new.email), public.local_today(), public.default_region_id(), new.id);
+    end if;
+    insert into public.user_roles (user_id, role) values (new.id, 'super_admin'), (new.id, 'employee')
+    on conflict do nothing;
+  end if;
   return new;
 end;
 $$;

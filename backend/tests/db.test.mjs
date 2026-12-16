@@ -61,6 +61,15 @@ ok((await sys("select count(*)::int n from letter_templates"))[0].n === 5, "5 le
 
 console.log("\n== Employees");
 for (const [k, id] of Object.entries(U)) if (k !== "emp2") await sys("insert into auth.users(id,email) values ($1,$2)", [id, `${k}@boticx.test`]);
+// Bootstrap: only the first login created on an empty install becomes super admin.
+{
+  const boot = await sys("select r.user_id, e.email, e.emp_code from user_roles r join employees e on e.user_id = r.user_id where r.role = 'super_admin'");
+  const first = Object.values(U)[0];
+  ok(boot.length === 1 && boot[0].user_id === first, "first login on an empty install becomes super admin (auto employee record)", boot);
+  // Reset so the rest of the suite sets up its own employees and roles.
+  await sys("delete from user_roles where user_id = $1", [first]);
+  await sys("delete from employees where user_id = $1", [first]);
+}
 const dept = Object.fromEntries((await sys("select name, id from departments")).map(r => [r.name, r.id]));
 const mk = async (first, email, doj, opts = {}) =>
   (await sys(`insert into employees(first_name, last_name, email, date_of_joining, department_id, reporting_manager_id,
@@ -79,9 +88,10 @@ ok(eAdmin.emp_code === "BTX-001" && eInt.emp_code === "BTX-008", "employee codes
 ok(eAdmin.region_id === regions.IN, "default region India");
 ok(eEmp1.probation_end_date === undefined || String(eEmp1.probation_end_date).startsWith("2025-11-30") || new Date(eEmp1.probation_end_date).toISOString().startsWith("2025-11-30"), "probation end = joining + 6 months - 1 day", eEmp1.probation_end_date);
 ok(eAdmin.user_id === U.admin, "auto-linked to login by email (case-insensitive)");
+await sys("insert into user_roles(user_id, role) values ($1,'super_admin'),($2,'hr'),($3,'manager'),($4,'accounts')", [U.admin, U.hr, U.mgr, U.acct]);
 await sys("insert into auth.users(id,email) values ($1,'emp2@boticx.test')", [U.emp2]);
 ok((await sys("select user_id from employees where id=$1", [eEmp2.id]))[0].user_id === U.emp2, "invite login links to employee");
-await sys("insert into user_roles(user_id, role) values ($1,'super_admin'),($2,'hr'),($3,'manager'),($4,'accounts')", [U.admin, U.hr, U.mgr, U.acct]);
+ok((await sys("select count(*)::int n from user_roles where user_id=$1 and role='super_admin'", [U.emp2]))[0].n === 0, "later logins are NOT made super admin");
 ok((await sys("select count(*)::int n from employee_checklist_items where employee_id=$1 and kind='joining'", [eEmp1.id]))[0].n === 17, "17-item joining checklist created");
 const bal = async (emp, code, year = 2026) => (await sys(`select b.* from leave_balances b join leave_types t on t.id=b.leave_type_id where b.employee_id=$1 and t.code=$2 and b.year=$3`, [emp, code, year]))[0];
 ok(Number((await bal(eEmp2.id, "CL")).allocated) === 1, "December joiner CL pro-rated to 1");

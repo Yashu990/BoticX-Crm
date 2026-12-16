@@ -20,7 +20,8 @@ const header = `-- =============================================================
 -- How to run (once, on an EMPTY Supabase project):
 --   Supabase Dashboard -> SQL Editor -> New query -> paste this whole file -> Run.
 -- It runs in one transaction: if anything fails, nothing is created.
--- Then run 02_super_admin.sql to make your login the super admin.
+-- Then: Authentication -> Users -> Add user (tick Auto Confirm User).
+-- The FIRST login created becomes the super admin automatically.
 -- =====================================================================
 
 do $guard$
@@ -42,7 +43,7 @@ const body = parts.map((p) => {
 const footer = `
 commit;
 
--- Done. Next: run 02_super_admin.sql.
+-- Done. Next: Authentication -> Users -> Add user. The first login becomes super admin.
 `;
 
 fs.mkdirSync(outDir, { recursive: true });

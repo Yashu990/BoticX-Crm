@@ -5,7 +5,8 @@
 -- How to run (once, on an EMPTY Supabase project):
 --   Supabase Dashboard -> SQL Editor -> New query -> paste this whole file -> Run.
 -- It runs in one transaction: if anything fails, nothing is created.
--- Then run 02_super_admin.sql to make your login the super admin.
+-- Then: Authentication -> Users -> Add user (tick Auto Confirm User).
+-- The FIRST login created becomes the super admin automatically.
 -- =====================================================================
 
 do $guard$
@@ -1153,6 +1154,20 @@ begin
   update public.employees
      set user_id = new.id
    where user_id is null and lower(email) = lower(new.email);
+
+  -- Bootstrap: the very first login created while no super admin exists becomes the
+  -- super admin (an employee record is created for it if HR hasn't added one yet).
+  if new.email is not null
+     and not exists (select 1 from public.user_roles where role = 'super_admin') then
+    if not exists (select 1 from public.employees where user_id = new.id) then
+      insert into public.employees (first_name, email, date_of_joining, region_id, user_id)
+      values (coalesce(nullif(new.raw_user_meta_data ->> 'full_name', ''),
+                       initcap(replace(split_part(new.email, '@', 1), '.', ' '))),
+              lower(new.email), public.local_today(), public.default_region_id(), new.id);
+    end if;
+    insert into public.user_roles (user_id, role) values (new.id, 'super_admin'), (new.id, 'employee')
+    on conflict do nothing;
+  end if;
   return new;
 end;
 $$;
@@ -4449,4 +4464,4 @@ select public._allocate_leave_balances(extract(year from public.local_today())::
 
 commit;
 
--- Done. Next: run 02_super_admin.sql.
+-- Done. Next: Authentication -> Users -> Add user. The first login becomes super admin.
