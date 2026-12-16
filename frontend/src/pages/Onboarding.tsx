@@ -1,0 +1,91 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { addMonths, differenceInCalendarDays, parseISO } from "date-fns";
+import { rpc, supabase, unwrap } from "../lib/supabase";
+import { useAction, useSettings } from "../lib/data";
+import { fmtDate } from "../lib/format";
+import { Badge, Button, DataTable, Modal, PageHeader, Tabs } from "../components/ui";
+import { ChecklistPanel } from "../components/EmployeePanels";
+
+interface Row {
+  id: string; emp_code: string; full_name: string; date_of_joining: string; employment_type: string; status: string;
+  confirmation_date: string | null; probation_end_date: string | null;
+  departments: { name: string } | null; designations: { title: string } | null;
+}
+
+export default function Onboarding() {
+  const settings = useSettings();
+  const [tab, setTab] = useState<"joining" | "probation">("joining");
+  const [open, setOpen] = useState<Row | null>(null);
+
+  const emps = useQuery({
+    queryKey: ["onboarding", "employees"],
+    queryFn: async () => unwrap(await supabase.from("employees")
+      .select("id, emp_code, full_name, date_of_joining, employment_type, status, confirmation_date, probation_end_date, departments(name), designations(title)")
+      .in("status", ["active", "on_notice"]).order("date_of_joining", { ascending: false })) as unknown as Row[],
+  });
+  const progress = useQuery({
+    queryKey: ["checklist_progress", "joining"],
+    queryFn: async () => unwrap(await supabase.from("checklist_progress").select("*").eq("kind", "joining")) as { employee_id: string; total_items: number; completed_items: number; completion_pct: number }[],
+  });
+  const confirm = useAction((id: string) => rpc("confirm_employee", { _employee_id: id }),
+    { success: "Employee confirmed: Earned Leave is now available", invalidate: [["onboarding"], ["hr_actions"], ["employees"]] });
+
+  const months = Number(settings.data?.probation_months ?? 6);
+  const probEnd = (r: Row) => r.probation_end_date ?? addMonths(parseISO(r.date_of_joining), months).toISOString().slice(0, 10);
+  const pg = (id: string) => progress.data?.find((p) => p.employee_id === id);
+
+  const recent = (d: string | null) => !!d && differenceInCalendarDays(new Date(), parseISO(d)) <= 90;
+  const joining = (emps.data ?? []).filter((r) => r.status === "active" && (!r.confirmation_date || recent(r.date_of_joining) || recent(r.confirmation_date)));
+  const probation = (emps.data ?? []).filter((r) => !r.confirmation_date && ["full_time", "part_time"].includes(r.employment_type))
+    .sort((a, b) => probEnd(a).localeCompare(probEnd(b)));
+
+  return (
+    <div>
+      <PageHeader title="Onboarding" subtitle="Joining checklists for new employees, probation and confirmation"
+        actions={<Link to="/employees"><Button>Add employee</Button></Link>} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: "joining", label: `Joining checklists (${joining.length})` }, { id: "probation", label: `On probation (${probation.length})` }]} />
+
+      {tab === "joining" && (
+        <DataTable rows={joining} loading={emps.isLoading} rowKey={(r) => r.id} onRowClick={setOpen}
+          empty={<p className="p-6 text-center text-subtle">No one is onboarding right now.</p>} columns={[
+            { key: "e", header: "Employee", cell: (r) => <div><b>{r.full_name}</b><div className="text-xs text-subtle">{r.emp_code} · {r.designations?.title ?? "—"}</div></div> },
+            { key: "d", header: "Department", cell: (r) => r.departments?.name ?? "—" },
+            { key: "j", header: "Joined", cell: (r) => fmtDate(r.date_of_joining) },
+            { key: "p", header: "Checklist", cell: (r) => {
+              const p = pg(r.id);
+              if (!p) return <span className="text-subtle">Not started</span>;
+              return (
+                <div className="min-w-[140px]">
+                  <div className="mb-1 flex justify-between text-xs"><span>{p.completed_items}/{p.total_items} done</span><b>{p.completion_pct}%</b></div>
+                  <div className="h-2 rounded-full bg-surface"><div className="h-2 rounded-full bg-primary" style={{ width: `${p.completion_pct}%` }} /></div>
+                </div>
+              );
+            } },
+            { key: "a", header: "", cell: () => <span className="text-sm font-semibold text-primary">Open checklist</span> },
+          ]} />
+      )}
+
+      {tab === "probation" && (
+        <DataTable rows={probation} loading={emps.isLoading} rowKey={(r) => r.id}
+          empty={<p className="p-6 text-center text-subtle">Nobody is on probation.</p>} columns={[
+            { key: "e", header: "Employee", cell: (r) => <Link to={`/employees/${r.id}`} className="hover:underline"><b>{r.full_name}</b><div className="text-xs text-subtle">{r.emp_code}</div></Link> },
+            { key: "j", header: "Joined", cell: (r) => fmtDate(r.date_of_joining) },
+            { key: "pe", header: "Probation ends", cell: (r) => {
+              const days = differenceInCalendarDays(parseISO(probEnd(r)), new Date());
+              return <div>{fmtDate(probEnd(r))}<div className="text-xs">{days < 0 ? <Badge value="rejected" label={`${-days} days overdue`} /> : days <= 30 ? <Badge value="pending" label={`in ${days} days`} /> : <span className="text-subtle">in {days} days</span>}</div></div>;
+            } },
+            { key: "a", header: "", cell: (r) => <Button variant="secondary" loading={confirm.isPending && confirm.variables === r.id} onClick={() => { if (confirm.isPending) return; if (window.confirm(`Confirm ${r.full_name}'s employment from today?`)) confirm.mutate(r.id); }}>Confirm employment</Button> },
+          ]} />
+      )}
+
+      {open && (
+        <Modal open wide title={`Joining checklist · ${open.full_name}`} onClose={() => setOpen(null)}>
+          <ChecklistPanel employeeId={open.id} kind="joining" />
+          <div className="mt-4 text-right"><Link to={`/employees/${open.id}`} className="text-sm font-semibold text-primary hover:underline">Open full profile</Link></div>
+        </Modal>
+      )}
+    </div>
+  );
+}

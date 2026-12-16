@@ -5,6 +5,7 @@ import { useAuth } from "../lib/auth";
 import { useAction, useDepartments } from "../lib/data";
 import { fmtDate, titleCase } from "../lib/format";
 import { Avatar, Button, Card, Empty, Input, PageHeader, Spinner } from "../components/ui";
+import { MyDisciplinary } from "./Disciplinary";
 import { ChecklistPanel, DocumentsPanel } from "../components/EmployeePanels";
 
 const EDITABLE = [
@@ -67,6 +68,7 @@ export default function Profile() {
         </Card>
         <div className="lg:col-span-2"><DocumentsPanel employeeId={me.id} /></div>
         <ChecklistPanel employeeId={me.id} kind="joining" />
+        <div className="lg:col-span-2"><MyDisciplinary /></div>
       </div>
     </div>
   );

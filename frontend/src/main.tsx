@@ -30,6 +30,10 @@ const Reports = lazy(() => import("./pages/Reports"));
 const SettingsPage = lazy(() => import("./pages/Settings"));
 const Compensation = lazy(() => import("./pages/Compensation"));
 const AuditLog = lazy(() => import("./pages/AuditLog"));
+const Onboarding = lazy(() => import("./pages/Onboarding"));
+const Documents = lazy(() => import("./pages/Documents"));
+const Disciplinary = lazy(() => import("./pages/Disciplinary"));
+const PayrollInputs = lazy(() => import("./pages/PayrollInputs"));
 
 const qc = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 30_000 } },
@@ -84,6 +88,10 @@ createRoot(document.getElementById("root")!).render(
                   <Route path="reports" element={<RoleGate roles={PAY}><Reports /></RoleGate>} />
                   <Route path="settings" element={<RoleGate roles={PAY}><SettingsPage /></RoleGate>} />
                   <Route path="compensation" element={<RoleGate roles={APPROVERS}><Compensation /></RoleGate>} />
+                  <Route path="onboarding" element={<RoleGate roles={HR}><Onboarding /></RoleGate>} />
+                  <Route path="documents" element={<RoleGate roles={HR}><Documents /></RoleGate>} />
+                  <Route path="disciplinary" element={<RoleGate roles={HR}><Disciplinary /></RoleGate>} />
+                  <Route path="payroll-inputs" element={<RoleGate roles={PAY}><PayrollInputs /></RoleGate>} />
                   <Route path="audit" element={<RoleGate roles={["super_admin"]}><AuditLog /></RoleGate>} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Route>

@@ -4,7 +4,10 @@ import clsx from "clsx";
 import {
   LayoutDashboard, Clock, CalendarDays, Wallet, Receipt, Target, FileText, UserRound, CheckSquare,
   Users, Banknote, LogOut as ExitIcon, Laptop, ShieldCheck, Mail, ClipboardList, BarChart3, Settings, Menu, X, LogOut, Megaphone, HandCoins, History,
+  UserPlus, FolderOpen, Gavel,
 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { rpc } from "../lib/supabase";
 import { useAuth, type Role } from "../lib/auth";
 import { Avatar } from "./ui";
 
@@ -65,6 +68,40 @@ const directorGroups: { title: string; items: Item[] }[] = [
   ] },
 ];
 
+// HR runs the people side of the company; they are also an employee, so a small "Me" group stays.
+const hrGroups: { title: string; items: Item[] }[] = [
+  { title: "", items: [{ to: "/", label: "Dashboard", icon: LayoutDashboard }] },
+  { title: "People", items: [
+    { to: "/employees", label: "Employees", icon: Users },
+    { to: "/onboarding", label: "Onboarding", icon: UserPlus },
+    { to: "/attendance", label: "Attendance", icon: Clock },
+    { to: "/leave", label: "Leave management", icon: CalendarDays },
+    { to: "/payroll-inputs", label: "Payroll inputs", icon: Banknote },
+    { to: "/kra", label: "Appraisal & performance", icon: Target },
+    { to: "/exits", label: "Exit management", icon: ExitIcon },
+    { to: "/documents", label: "Documents", icon: FolderOpen },
+    { to: "/disciplinary", label: "Disciplinary", icon: Gavel },
+    { to: "/approvals", label: "Approvals", icon: CheckSquare },
+  ] },
+  { title: "Company", items: [
+    { to: "/policies", label: "Policies", icon: FileText },
+    { to: "/letters", label: "Letters", icon: Mail },
+    { to: "/announcements", label: "Announcements", icon: Megaphone },
+    { to: "/compensation", label: "Salary & bonus", icon: HandCoins },
+    { to: "/payroll", label: "Payroll runs", icon: Wallet },
+    { to: "/assets", label: "Assets", icon: Laptop },
+    { to: "/insurance", label: "Insurance", icon: ShieldCheck },
+    { to: "/compliance", label: "Compliance", icon: ClipboardList },
+    { to: "/reports", label: "Reports", icon: BarChart3 },
+    { to: "/settings", label: "Settings", icon: Settings },
+  ] },
+  { title: "Me", items: [
+    { to: "/payslips", label: "My payslips", icon: Wallet },
+    { to: "/expenses", label: "Reimbursements", icon: Receipt },
+    { to: "/profile", label: "My profile", icon: UserRound },
+  ] },
+];
+
 function Logo() {
   return (
     <div className="rounded-lg bg-white px-3 py-3">
@@ -79,11 +116,14 @@ export function Layout() {
   const [open, setOpen] = useState(false);
   const loc = useLocation();
   useEffect(() => setOpen(false), [loc.pathname]);
+  const approver = is("super_admin", "hr", "manager", "accounts");
+  const summary = useQuery({ queryKey: ["dashboard_summary"], enabled: approver && !!me, queryFn: () => rpc<{ pending_approvals: Record<string, number> }>("dashboard_summary") });
+  const waiting = Object.values(summary.data?.pending_approvals ?? {}).reduce((a, n) => a + (Number(n) || 0), 0);
 
   const nav = (
     <nav className="flex h-full flex-col gap-5 overflow-y-auto bg-accent px-3 py-5" aria-label="Main">
       <Logo />
-      {(is("super_admin") ? directorGroups : groups).map((g) => {
+      {(is("super_admin") ? directorGroups : is("hr") ? hrGroups : groups).map((g) => {
         const items = g.items.filter((i) => !i.roles || is(...i.roles));
         if (!items.length) return null;
         return (
@@ -95,7 +135,8 @@ export function Layout() {
                   <NavLink to={to} end={to === "/"}
                     className={({ isActive }) => clsx("flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium transition-all duration-200 ease-brand",
                       isActive ? "bg-white text-primary" : "text-white/85 hover:bg-white/10 hover:text-white")}>
-                    <Icon className="h-[18px] w-[18px]" aria-hidden /> {label}
+                    <Icon className="h-[18px] w-[18px]" aria-hidden /> <span className="flex-1">{label}</span>
+                    {to === "/approvals" && waiting > 0 && <span className="rounded-full bg-red-500 px-2 py-0.5 text-xs font-bold text-white" aria-label={`${waiting} waiting`}>{waiting}</span>}
                   </NavLink>
                 </li>
               ))}

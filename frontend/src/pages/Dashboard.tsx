@@ -7,6 +7,7 @@ import { fmtDate } from "../lib/format";
 import { Card, Empty, ErrorNote, PageHeader, Spinner, Stat } from "../components/ui";
 import { CheckInCard } from "./Attendance";
 import DirectorDashboard from "./DirectorDashboard";
+import HrDashboard from "./HrDashboard";
 
 interface Summary {
   today: string;
@@ -33,6 +34,7 @@ export default function Dashboard() {
   const { me, is, isHr } = useAuth();
   const q = useSummary();
   if (is("super_admin")) return <DirectorDashboard />;
+  if (is("hr")) return <HrDashboard />;
   if (q.isLoading) return <Spinner />;
   if (q.error) return <ErrorNote error={q.error} />;
   const s = q.data!;

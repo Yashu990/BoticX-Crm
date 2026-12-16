@@ -13,9 +13,9 @@ import { Button, Card, Empty, ErrorNote, Spinner } from "../components/ui";
 import { useSummary } from "./Dashboard";
 
 /* Validated categorical palette, used in fixed order (never cycled). */
-const SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+export const SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 
-interface DD {
+export interface DD {
   today: string;
   people: { headcount: number; headcount_prev: number; joiners_mtd: number; joiners_prev: number; exits_mtd: number; exits_prev: number; on_notice: number; on_probation: number };
   trend: { month_start: string; label: string; headcount: number }[];
@@ -29,7 +29,7 @@ interface DD {
 
 /* ---------- small building blocks ---------- */
 
-function Delta({ now, prev, goodWhenUp = true }: { now: number; prev: number; goodWhenUp?: boolean }) {
+export function Delta({ now, prev, goodWhenUp = true }: { now: number; prev: number; goodWhenUp?: boolean }) {
   if (!prev && !now) return <span className="text-xs text-subtle">No change</span>;
   if (!prev) return <span className="text-xs text-subtle">New this month</span>;
   const pct = ((now - prev) / prev) * 100;
@@ -44,7 +44,7 @@ function Delta({ now, prev, goodWhenUp = true }: { now: number; prev: number; go
   );
 }
 
-function Kpi({ icon, label, value, foot, to }: { icon: ReactNode; label: string; value: ReactNode; foot: ReactNode; to?: string }) {
+export function Kpi({ icon, label, value, foot, to }: { icon: ReactNode; label: string; value: ReactNode; foot: ReactNode; to?: string }) {
   const body = (
     <div className="flex h-full items-start gap-3 rounded-lg bg-white p-4 shadow-card transition-shadow duration-200 ease-brand hover:shadow-elevated">
       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface text-primary" aria-hidden>{icon}</span>
@@ -59,7 +59,7 @@ function Kpi({ icon, label, value, foot, to }: { icon: ReactNode; label: string;
 }
 
 /** Donut with a 2px surface gap between segments, legend carries the values (identity never colour-alone). */
-function Donut({ parts, center, sub }: { parts: { label: string; value: number }[]; center: ReactNode; sub: string }) {
+export function Donut({ parts, center, sub }: { parts: { label: string; value: number }[]; center: ReactNode; sub: string }) {
   const total = parts.reduce((s, p) => s + p.value, 0);
   const r = 42, c = 2 * Math.PI * r, gap = parts.filter((p) => p.value).length > 1 ? 2 : 0;
   let offset = 0;
@@ -87,7 +87,7 @@ function Donut({ parts, center, sub }: { parts: { label: string; value: number }
   );
 }
 
-function Legend({ parts, total }: { parts: { label: string; value: number }[]; total: number }) {
+export function Legend({ parts, total }: { parts: { label: string; value: number }[]; total: number }) {
   return (
     <ul className="w-full min-w-0 space-y-2 text-sm">
       {parts.map((p, i) => (
@@ -102,7 +102,7 @@ function Legend({ parts, total }: { parts: { label: string; value: number }[]; t
 }
 
 /** Single-series line: brand purple, 2px line, 8px markers, hover tooltip on every point, last value labelled. */
-function TrendLine({ points }: { points: { label: string; value: number }[] }) {
+export function TrendLine({ points }: { points: { label: string; value: number }[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const W = 360, H = 210, L = 30, R = 14, T = 26, B = 26;
   const vals = points.map((p) => p.value);
@@ -149,11 +149,11 @@ const NOUN: Record<string, string> = {
   employee_exits: "exit", kra_reviews: "KRA review", policy_documents: "policy", attendance_regularizations: "attendance correction",
   comp_off_credits: "comp off request",
 };
-const ICON: Record<string, typeof Users> = {
+export const ICON: Record<string, typeof Users> = {
   leave_requests: CalendarDays, expense_claims: Receipt, compensation_requests: HandCoins, payroll_runs: Banknote, employees: UserPlus,
   employee_exits: ExitIcon, kra_reviews: Target, policy_documents: FileText, attendance_regularizations: CalendarClock, comp_off_credits: CalendarDays,
 };
-function sentence(a: DD["activity"][number]) {
+export function sentence(a: DD["activity"][number]) {
   const who = a.actor_name ?? "Someone";
   const noun = a.table_name === "compensation_requests" ? (a.detail ?? "salary request").replace("_", " ") : NOUN[a.table_name] ?? a.table_name.replace(/_/g, " ");
   const forWhom = a.subject_name && a.subject_name !== a.actor_name ? ` for ${a.subject_name}` : "";
@@ -168,7 +168,7 @@ function sentence(a: DD["activity"][number]) {
 export default function DirectorDashboard() {
   const { me } = useAuth();
   const summary = useSummary();
-  const q = useQuery({ queryKey: ["director_dashboard"], queryFn: () => rpc<DD>("director_dashboard") });
+  const q = useQuery({ queryKey: ["overview_dashboard"], queryFn: () => rpc<DD>("overview_dashboard") });
   const waiting = useQuery({
     queryKey: ["approvals", "director", "dashboard"],
     queryFn: async () => {

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { rpc, supabase, unwrap } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { useAction, useEmployees } from "../lib/data";
+import { useAction, useDepartments, useEmployees } from "../lib/data";
 import { fmtDate } from "../lib/format";
 import { Badge, Button, Card, DataTable, Empty, Input, Modal, PageHeader, Select, Spinner, Tabs, Textarea, useToast } from "../components/ui";
 
@@ -146,9 +146,29 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
   );
 }
 
+function StartCycleModal({ onClose }: { onClose: () => void }) {
+  const depts = useDepartments();
+  const now = new Date();
+  const [f, setF] = useState({ year: now.getFullYear(), quarter: Math.floor(now.getMonth() / 3) + 1, dept: "" });
+  const save = useAction(() => rpc<number>("kra_start_cycle", { _year: f.year, _quarter: f.quarter, _department_id: f.dept || null }),
+    { success: (n) => (n ? `Appraisal cycle started: ${n} review(s) created` : "Everyone already has a review for this quarter"), invalidate: [["kra"], ["hr_actions"]], onDone: onClose });
+  return (
+    <Modal open onClose={onClose} title="Start appraisal cycle">
+      <form className="grid gap-4 md:grid-cols-2" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
+        <Input label="Year" type="number" value={f.year} onChange={(e) => setF({ ...f, year: Number(e.target.value) })} />
+        <Select label="Quarter" value={String(f.quarter)} onChange={(e) => setF({ ...f, quarter: Number(e.target.value) })} options={[1, 2, 3, 4].map((x) => ({ value: String(x), label: `Q${x}` }))} />
+        <Select className="md:col-span-2" label="Department" value={f.dept} onChange={(e) => setF({ ...f, dept: e.target.value })} options={[{ value: "", label: "Whole company" }, ...(depts.data ?? []).map((d) => ({ value: d.id, label: d.name }))]} />
+        <p className="text-sm text-subtle md:col-span-2">Creates a draft review for every active employee who doesn't have one for this quarter. Managers then set 4–6 KRAs for their team.</p>
+        <div className="flex justify-end gap-2 md:col-span-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" loading={save.isPending}>Start cycle</Button></div>
+      </form>
+    </Modal>
+  );
+}
+
 export default function Kra() {
-  const { me, isManager } = useAuth();
-  const [tab, setTab] = useState<"mine" | "team">("mine");
+  const { me, isManager, isHr } = useAuth();
+  const [tab, setTab] = useState<"mine" | "team">(isHr ? "team" : "mine");
+  const [cycle, setCycle] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [create, setCreate] = useState(false);
   const q = useQuery({
@@ -164,13 +184,14 @@ export default function Kra() {
   return (
     <div>
       <PageHeader title="KRA & Appraisal" subtitle="Quarterly reviews · 4–6 KRAs · weights total 100% · achievement capped at 120%"
-        actions={isManager && <Button onClick={() => setCreate(true)}><Plus className="h-4 w-4" /> New review</Button>} />
+        actions={<>{isHr && <Button onClick={() => setCycle(true)}><Plus className="h-4 w-4" /> Start appraisal cycle</Button>}{isManager && <Button variant={isHr ? "secondary" : "primary"} onClick={() => setCreate(true)}><Plus className="h-4 w-4" /> New review</Button>}</>} />
       {tab === "mine" && !!annual.data?.length && (
         <div className="mb-5 grid gap-3 md:grid-cols-4">
           {annual.data.map((a) => <Card key={a.year} title={`${a.year} annual`}><div className="text-3xl font-bold text-primary">{Number(a.annual_score)}</div><div className="text-sm">{a.annual_rating} · {a.quarters} quarter(s)</div></Card>)}
         </div>
       )}
-      {isManager && <Tabs value={tab} onChange={setTab} tabs={[{ id: "mine", label: "My reviews" }, { id: "team", label: "Team reviews" }]} />}
+      {isManager && <Tabs value={tab} onChange={setTab} tabs={[{ id: "mine", label: "My reviews" }, { id: "team", label: isHr ? "All employees" : "Team reviews" }]} />}
+      {cycle && <StartCycleModal onClose={() => setCycle(false)} />}
       <DataTable rows={rows} loading={q.isLoading} rowKey={(r) => r.review_id} onRowClick={(r) => setOpen(r.review_id)}
         empty={<Empty title="No reviews" hint={tab === "mine" ? "Your manager or HR sets your KRAs each quarter." : undefined} />} columns={[
           ...(tab === "team" ? [{ key: "e", header: "Employee", cell: (r: ReviewRow) => <div><b>{r.full_name}</b><div className="text-xs text-subtle">{r.emp_code}</div></div> }] : []),

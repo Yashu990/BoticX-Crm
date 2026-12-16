@@ -6,7 +6,7 @@ import { rpc, supabase, unwrap } from "../lib/supabase";
 import { fmtDate, fmtMoney, MONTHS } from "../lib/format";
 import { Badge, Button, Card, DataTable, Empty, ErrorNote, Input, PageHeader, Spinner, Stat, Tabs } from "../components/ui";
 
-function downloadCsv(name: string, header: string[], rows: (string | number | null | undefined)[][]) {
+export function downloadCsv(name: string, header: string[], rows: (string | number | null | undefined)[][]) {
   const esc = (v: unknown) => { const t = v == null ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const blob = new Blob([[header, ...rows].map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv" });
   const a = document.createElement("a");

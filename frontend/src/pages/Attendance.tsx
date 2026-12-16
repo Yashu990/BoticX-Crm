@@ -78,9 +78,82 @@ function RegularizeModal({ open, onClose, date }: { open: boolean; onClose: () =
   );
 }
 
+const STATUSES = ["present", "half_day", "absent", "on_leave", "holiday", "weekly_off"];
+const hhmm = (t: string | null) => (t ? format(new Date(t), "HH:mm") : "");
+
+function EditAttendanceModal({ employee, date, row, onClose }: { employee: { id: string; full_name: string }; date: string; row?: Att; onClose: () => void }) {
+  const [f, setF] = useState({ in: hhmm(row?.check_in ?? null), out: hhmm(row?.check_out ?? null), status: row?.status ?? "present", wfh: row?.is_wfh ?? false, late: row?.is_late ?? false, note: row?.note ?? "" });
+  const at = (t: string) => (t ? new Date(`${date}T${t}:00`).toISOString() : null);
+  const save = useAction(async () => unwrap(await supabase.from("attendance").upsert({
+    employee_id: employee.id, attendance_date: date, check_in: at(f.in), check_out: at(f.out), status: f.status,
+    is_wfh: f.wfh, is_late: f.late, note: f.note || null, source: "manual",
+  }, { onConflict: "employee_id,attendance_date" })), { success: "Attendance saved", invalidate: [["attendance"]], onDone: onClose });
+  const del = useAction(async () => unwrap(await supabase.from("attendance").delete().eq("id", row!.id)), { success: "Entry removed", invalidate: [["attendance"]], onDone: onClose });
+  return (
+    <Modal open title={`${employee.full_name} · ${fmtDate(date, "EEE, dd MMM yyyy")}`} onClose={onClose}>
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
+        <div className="grid grid-cols-2 gap-3">
+          <Input label="Check in" type="time" value={f.in} onChange={(e) => setF({ ...f, in: e.target.value })} />
+          <Input label="Check out" type="time" value={f.out} onChange={(e) => setF({ ...f, out: e.target.value })} />
+        </div>
+        <Select label="Status" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} options={STATUSES.map((x) => ({ value: x, label: x.replace("_", " ") }))} />
+        <div className="flex flex-wrap gap-4"><Checkbox label="Work from home" checked={f.wfh} onChange={(v) => setF({ ...f, wfh: v })} /><Checkbox label="Late" checked={f.late} onChange={(v) => setF({ ...f, late: v })} /></div>
+        <Textarea label="Reason for the change" required rows={2} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. Biometric failure, confirmed by manager" />
+        <p className="text-xs text-subtle">Manual edits are recorded in the audit log.</p>
+        <div className="flex justify-between gap-2">
+          {row ? <Button type="button" variant="ghost" className="text-red-600" loading={del.isPending} onClick={() => confirm("Remove this attendance entry?") && del.mutate(undefined)}>Remove entry</Button> : <span />}
+          <div className="flex gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" loading={save.isPending}>Save</Button></div>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function CompanyAttendance() {
+  const [date, setDate] = useState(todayISO());
+  const [filter, setFilter] = useState("all");
+  const [edit, setEdit] = useState<{ employee: { id: string; full_name: string }; row?: Att } | null>(null);
+  const emps = useEmployees();
+  const q = useQuery({
+    queryKey: ["attendance", "company", date],
+    queryFn: async () => unwrap(await supabase.from("attendance").select("*").eq("attendance_date", date)) as Att[],
+  });
+  const leave = useQuery({
+    queryKey: ["attendance", "leave-on", date],
+    queryFn: async () => unwrap(await supabase.from("leave_requests").select("employee_id").eq("status", "approved").lte("start_date", date).gte("end_date", date)) as { employee_id: string }[],
+  });
+  const byEmp = new Map((q.data ?? []).map((r) => [r.employee_id, r]));
+  const onLeave = new Set((leave.data ?? []).map((l) => l.employee_id));
+  const all = (emps.data ?? []).map((e) => ({ e, r: byEmp.get(e.id), leave: onLeave.has(e.id) }));
+  const rows = all.filter(({ r, leave: lv }) => filter === "all" || (filter === "missing" ? !r && !lv : filter === "late" ? r?.is_late : filter === "leave" ? lv : !!r));
+  const count = (f: string) => all.filter(({ r, leave: lv }) => (f === "missing" ? !r && !lv : f === "late" ? r?.is_late : f === "leave" ? lv : !!r)).length;
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-end gap-3">
+        <div className="w-[200px]"><Input label="Date" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
+        <Tabs value={filter} onChange={setFilter} tabs={[
+          { id: "all", label: `All (${all.length})` }, { id: "marked", label: `Marked (${count("marked")})` }, { id: "missing", label: `Not marked (${count("missing")})` },
+          { id: "late", label: `Late (${count("late")})` }, { id: "leave", label: `On leave (${count("leave")})` },
+        ]} />
+      </div>
+      <DataTable rows={rows} loading={q.isLoading || emps.isLoading} rowKey={(x) => x.e.id} onRowClick={(x) => setEdit({ employee: x.e, row: x.r })} columns={[
+        { key: "e", header: "Employee", cell: ({ e }) => <div><b>{e.full_name}</b><div className="text-xs text-subtle">{e.emp_code}</div></div> },
+        { key: "in", header: "In", cell: ({ r }) => fmtTime(r?.check_in) },
+        { key: "out", header: "Out", cell: ({ r }) => fmtTime(r?.check_out) },
+        { key: "h", header: "Hours", cell: ({ r }) => minutesToHours(r?.work_minutes) },
+        { key: "s", header: "Status", cell: ({ r, leave: lv }) => r
+          ? <div className="flex flex-wrap gap-1"><Badge value={r.status} />{r.is_late && <Badge value="rejected" label="Late" />}{r.is_wfh && <Badge value="wfh" label="WFH" />}{r.source === "manual" && <Badge value="draft" label="Edited by HR" />}</div>
+          : lv ? <Badge value="on_leave" label="On leave" /> : <span className="text-subtle">Not marked</span> },
+        { key: "a", header: "", className: "text-right", cell: ({ r }) => <span className="text-sm font-semibold text-primary">{r ? "Edit" : "Mark"}</span> },
+      ]} />
+      {edit && <EditAttendanceModal employee={edit.employee} date={date} row={edit.row} onClose={() => setEdit(null)} />}
+    </div>
+  );
+}
+
 export default function Attendance() {
-  const { me, isManager } = useAuth();
-  const [tab, setTab] = useState<"mine" | "requests" | "team">("mine");
+  const { me, isManager, isHr } = useAuth();
+  const [tab, setTab] = useState<"mine" | "requests" | "team" | "company">(isHr ? "company" : "mine");
   const [month, setMonth] = useState(format(new Date(), "yyyy-MM"));
   const [teamDate, setTeamDate] = useState(todayISO());
   const [reg, setReg] = useState(false);
@@ -109,7 +182,7 @@ export default function Attendance() {
     <div>
       <PageHeader title="Attendance" subtitle="Late after 15 min grace · under 4 h = half day · 4 WFH days a month"
         actions={<Button variant="secondary" onClick={() => setReg(true)}>Request correction</Button>} />
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: "mine", label: "My attendance" }, { id: "requests", label: "My corrections" }, ...(isManager ? [{ id: "team" as const, label: "Team" }] : [])]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: "mine", label: "My attendance" }, { id: "requests", label: "My corrections" }, ...(isHr ? [{ id: "company" as const, label: "All employees" }] : isManager ? [{ id: "team" as const, label: "Team" }] : [])]} />
 
       {tab === "mine" && (
         <div className="grid gap-5 lg:grid-cols-3">
@@ -158,6 +231,7 @@ export default function Attendance() {
           ]} />
         </div>
       )}
+      {tab === "company" && <CompanyAttendance />}
       {reg && <RegularizeModal open onClose={() => setReg(false)} />}
     </div>
   );

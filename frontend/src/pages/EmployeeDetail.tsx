@@ -12,8 +12,9 @@ import { EmployeeForm, inviteEmployees } from "./Employees";
 import { InitiateExitModal } from "./Exits";
 import { IssueLetterModal } from "./Letters";
 import { RequestCompensationModal } from "./Compensation";
+import { DisciplinaryList } from "./Disciplinary";
 
-type Tab = "overview" | "personal" | "salary" | "leave" | "roles" | "documents" | "checklists" | "letters";
+type Tab = "overview" | "personal" | "salary" | "leave" | "roles" | "documents" | "checklists" | "letters" | "disciplinary";
 
 const SENSITIVE = [
   ["personal_email", "Personal email"], ["blood_group", "Blood group"], ["marital_status", "Marital status"],
@@ -233,7 +234,7 @@ export default function EmployeeDetail() {
     { id: "overview", label: "Overview" },
     ...(isPayroll ? [{ id: "personal" as Tab, label: "Personal & bank" }, { id: "salary" as Tab, label: "Salary" }] : []),
     { id: "leave", label: "Leave balance" },
-    ...(isHr ? [{ id: "roles" as Tab, label: "Access" }, { id: "documents" as Tab, label: "Documents" }, { id: "checklists" as Tab, label: "Checklists" }, { id: "letters" as Tab, label: "Letters" }] : []),
+    ...(isHr ? [{ id: "roles" as Tab, label: "Access" }, { id: "documents" as Tab, label: "Documents" }, { id: "checklists" as Tab, label: "Checklists" }, { id: "letters" as Tab, label: "Letters" }, { id: "disciplinary" as Tab, label: "Disciplinary" }] : []),
   ];
 
   return (
@@ -274,6 +275,7 @@ export default function EmployeeDetail() {
       {tab === "documents" && <DocumentsPanel employeeId={id} />}
       {tab === "checklists" && <div className="grid gap-5 lg:grid-cols-2"><ChecklistPanel employeeId={id} kind="joining" /><ChecklistPanel employeeId={id} kind="exit" /></div>}
       {tab === "letters" && <LettersTab id={id} />}
+      {tab === "disciplinary" && <DisciplinaryList employeeId={id} />}
 
       <Modal open={editing} onClose={() => setEditing(false)} title="Edit employee" wide>
         {editing && <EmployeeForm initial={e} onCancel={() => setEditing(false)} onSaved={() => setEditing(false)} />}

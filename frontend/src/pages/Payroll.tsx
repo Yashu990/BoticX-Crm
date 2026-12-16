@@ -8,6 +8,7 @@ import { useAction, useEmployees, empName } from "../lib/data";
 import { fmtDate, fmtDateTime, fmtMoney, MONTHS, todayISO } from "../lib/format";
 import { Badge, Button, Card, DataTable, Empty, Input, Modal, PageHeader, Select, Stat, Tabs, useToast } from "../components/ui";
 import { PayslipView, type Payslip } from "./Payslips";
+import type { Inputs } from "./PayrollInputs";
 
 interface Run { id: string; month: number; year: number; status: string; employee_count: number; total_gross: number; total_deductions: number; total_reimbursements: number; total_net: number; total_employer_cost: number; generated_at: string | null; approved_at: string | null; paid_at: string | null; notes: string | null; submitted_at: string | null; payment_date: string | null; payment_reference: string | null }
 
@@ -23,6 +24,7 @@ function RunDetail({ run, onBack }: { run: Run; onBack: () => void }) {
   const [payForm, setPayForm] = useState<{ date: string; ref: string } | null>(null);
   const paid = useAction(() => rpc("mark_payroll_paid", { _run_id: run.id, _payment_date: payForm!.date, _reference: payForm!.ref }), { success: "Salary payment recorded", invalidate: inv, onDone: () => { setPayForm(null); onBack(); } });
   const director = is("super_admin");
+  const runner = is("super_admin", "accounts");
   const submitted = !!run.submitted_at && (!run.generated_at || run.submitted_at >= run.generated_at);
   const reopen = useAction(() => rpc("reopen_payroll", { _run_id: run.id }), { success: "Reopened as draft", invalidate: inv, onDone: onBack });
   const regen = useAction(() => rpc("generate_payroll", { _month: run.month, _year: run.year }), { success: "Recalculated", invalidate: inv });
@@ -36,11 +38,11 @@ function RunDetail({ run, onBack }: { run: Run; onBack: () => void }) {
       <button onClick={onBack} className="mb-3 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary hover:underline"><ArrowLeft className="h-4 w-4" /> All payroll runs</button>
       <PageHeader title={`Payroll · ${MONTHS[run.month - 1]} ${run.year}`} subtitle={<span className="flex flex-wrap items-center gap-2"><Badge value={run.status} />{run.status === "draft" && submitted && <Badge value="pending" label="Awaiting Director approval" />}{run.employee_count} employees{run.approved_at && ` · approved ${fmtDateTime(run.approved_at)}`}{run.payment_date && ` · paid ${fmtDate(run.payment_date)}`}{run.payment_reference && ` · ref ${run.payment_reference}`}</span>}
         actions={<>
-          {run.status === "draft" && <><Button variant="secondary" loading={regen.isPending} onClick={() => regen.mutate(undefined)}><RotateCcw className="h-4 w-4" /> Recalculate</Button>
+          {run.status === "draft" && runner && <><Button variant="secondary" loading={regen.isPending} onClick={() => regen.mutate(undefined)}><RotateCcw className="h-4 w-4" /> Recalculate</Button>
             {director
               ? <Button loading={approve.isPending} onClick={() => confirm("Approve this payroll? Employees will see their payslips.") && approve.mutate(undefined)}>Approve</Button>
               : !submitted && <Button loading={submit.isPending} onClick={() => confirm("Send this payroll to the Director for approval?") && submit.mutate(undefined)}>Submit for approval</Button>}</>}
-          {run.status !== "draft" && <><Button variant="secondary" loading={pdfs.isPending} onClick={() => pdfs.mutate(false)}><FileDown className="h-4 w-4" /> Generate PDFs</Button>
+          {run.status !== "draft" && runner && <><Button variant="secondary" loading={pdfs.isPending} onClick={() => pdfs.mutate(false)}><FileDown className="h-4 w-4" /> Generate PDFs</Button>
             <Button variant="secondary" loading={pdfs.isPending} onClick={() => confirm("Generate PDFs and email every employee their payslip?") && pdfs.mutate(true)}><Mail className="h-4 w-4" /> PDFs + email</Button></>}
           {run.status === "approved" && is("super_admin", "accounts") && <Button onClick={() => setPayForm({ date: todayISO(), ref: "" })}>Record payment</Button>}
           {run.status === "approved" && director && <Button variant="ghost" onClick={() => confirm("Reopen as draft? Employees will stop seeing these payslips.") && reopen.mutate(undefined)}>Reopen</Button>}
@@ -116,7 +118,21 @@ function Adjustments() {
   );
 }
 
+function InputsBanner({ month, year }: { month: number; year: number }) {
+  const q = useQuery({ queryKey: ["payroll_inputs", year, month], queryFn: () => rpc<Inputs>("payroll_inputs", { _month: month, _year: year }) });
+  const sub = q.data?.submission;
+  if (!q.data || q.data.payroll_status) return null;
+  return (
+    <div className={`mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md p-3 text-sm ${sub ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-800"}`} role="status">
+      <span>{sub ? <>HR sent the {MONTHS[month - 1]} {year} inputs on {fmtDateTime(sub.submitted_at)}{sub.notes && <> · “{sub.notes}”</>}. Ready to run payroll.</> : <>HR has not sent the {MONTHS[month - 1]} {year} payroll inputs yet.</>}</span>
+      <Link to="/payroll-inputs" className="font-semibold underline">View inputs</Link>
+    </div>
+  );
+}
+
 export default function Payroll() {
+  const { is } = useAuth();
+  const runner = is("super_admin", "accounts");
   const [tab, setTab] = useState<"runs" | "adjustments">("runs");
   const [open, setOpen] = useState<Run | null>(null);
   const [gen, setGen] = useState(false);
@@ -138,7 +154,9 @@ export default function Payroll() {
   return (
     <div>
       <PageHeader title="Payroll" subtitle="Generate → review → submit → Director approves → PDFs → record payment. LOP, late marks, PF/ESIC and approved claims are applied automatically."
-        actions={<Button onClick={() => setGen(true)}><Plus className="h-4 w-4" /> Run payroll</Button>} />
+        actions={runner ? <Button onClick={() => setGen(true)}><Plus className="h-4 w-4" /> Run payroll</Button> : <Link to="/payroll-inputs"><Button>Prepare payroll inputs</Button></Link>} />
+      {runner ? <InputsBanner month={prev.getMonth() + 1} year={prev.getFullYear()} />
+        : <p className="mb-4 rounded-md bg-surface p-3 text-sm text-muted">Accounts runs payroll and the Director approves it. HR prepares and sends the monthly inputs.</p>}
       <Tabs value={tab} onChange={setTab} tabs={[{ id: "runs", label: "Payroll runs" }, { id: "adjustments", label: "Adjustments" }]} />
       {tab === "runs" ? (
         <DataTable rows={runs.data} loading={runs.isLoading} rowKey={(r) => r.id} onRowClick={setOpen} empty={<Empty title="No payroll runs yet" />} columns={[
@@ -148,7 +166,7 @@ export default function Payroll() {
           { key: "g", header: "Gross", cell: (r) => fmtMoney(r.total_gross) },
           { key: "n", header: "Net payout", cell: (r) => <b>{fmtMoney(r.total_net)}</b> },
           { key: "e", header: "Employer cost", cell: (r) => fmtMoney(r.total_employer_cost) },
-          { key: "x", header: "", className: "text-right", cell: (r) => r.status === "draft" ? <button aria-label="Delete draft" className="inline-flex h-11 w-11 items-center justify-center text-red-600" onClick={(e) => { e.stopPropagation(); if (confirm("Delete this draft run?")) del.mutate(r.id); }}><Trash2 className="h-4 w-4" /></button> : null },
+          { key: "x", header: "", className: "text-right", cell: (r) => r.status === "draft" && runner ? <button aria-label="Delete draft" className="inline-flex h-11 w-11 items-center justify-center text-red-600" onClick={(e) => { e.stopPropagation(); if (confirm("Delete this draft run?")) del.mutate(r.id); }}><Trash2 className="h-4 w-4" /></button> : null },
         ]} />
       ) : <Adjustments />}
       <Modal open={gen} onClose={() => setGen(false)} title="Run payroll">

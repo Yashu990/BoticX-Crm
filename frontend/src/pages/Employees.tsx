@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Mail, Plus, Search } from "lucide-react";
+import { Download, Mail, Plus, Search } from "lucide-react";
 import { callFunction, supabase, unwrap } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import { useAction, useDepartments, useDesignations, useEmployees, useRegions } from "../lib/data";
 import { fmtDate, titleCase, todayISO } from "../lib/format";
 import { Avatar, Badge, Button, DataTable, Input, Modal, PageHeader, Select } from "../components/ui";
+import { downloadCsv } from "./Reports";
 
 export const EMPLOYMENT_TYPES = ["full_time", "part_time", "intern", "consultant"];
 
@@ -64,6 +65,15 @@ export async function inviteEmployees(ids: string[]) {
   return `${ok} invite(s) sent${failed.length ? `. Skipped: ${failed.join("; ")}` : ""}`;
 }
 
+function exportEmployees(rows: any[], depts?: { id: string; name: string }[], regions?: { id: string; code: string }[], all?: { id: string; full_name: string; reporting_manager_id: string | null }[]) {
+  const name = (list: { id: string; name: string }[] | undefined, id: string | null) => list?.find((x) => x.id === id)?.name ?? "";
+  const mgr = (id: string) => { const m = all?.find((x) => x.id === id)?.reporting_manager_id; return all?.find((x) => x.id === m)?.full_name ?? ""; };
+  downloadCsv(`employees-${todayISO()}.csv`,
+    ["Emp code", "Name", "Email", "Phone", "Department", "Designation", "Region", "Reporting manager", "Employment type", "Status", "Date of joining", "Confirmed on"],
+    rows.map((e) => [e.emp_code, e.full_name, e.email, e.phone, name(depts, e.department_id), e.designations?.title, regions?.find((r) => r.id === e.region_id)?.code,
+      mgr(e.id), titleCase(e.employment_type), titleCase(e.status), e.date_of_joining, e.confirmation_date]));
+}
+
 export default function Employees() {
   const { isHr } = useAuth();
   const nav = useNavigate();
@@ -89,10 +99,12 @@ export default function Employees() {
   return (
     <div>
       <PageHeader title="Employees" subtitle={`${(q.data ?? []).filter((e) => ["active", "on_notice"].includes(e.status)).length} current employees`}
-        actions={isHr && <>
+        actions={<>
+          <Button variant="secondary" disabled={!rows.length} onClick={() => exportEmployees(rows, depts.data, regions.data, all.data)}><Download className="h-4 w-4" /> Export CSV</Button>
+          {isHr && <>
           {noLogin.length > 0 && <Button variant="secondary" loading={invite.isPending} onClick={() => confirm(`Send login invites to ${noLogin.length} employee(s)?`) && invite.mutate(noLogin.map((e) => e.id))}><Mail className="h-4 w-4" /> Invite {noLogin.length} without login</Button>}
           <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Add employee</Button>
-        </>} />
+        </>}</>} />
       <div className="mb-4 grid gap-3 md:grid-cols-4">
         <div className="relative md:col-span-2">
           <Search className="pointer-events-none absolute left-3 top-[38px] h-4 w-4 text-subtle" />

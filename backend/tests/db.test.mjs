@@ -206,7 +206,14 @@ await fails(U.hr, "select review_compensation($1,true)", [bonusReq.id], /Permiss
 await as(U.admin, "select review_compensation($1,true,'OK')", [bonusReq.id]);
 ok((await sys("select count(*)::int n from payroll_adjustments where employee_id=$1 and type='earning' and amount=5000", [eEmp1.id]))[0].n === 1, "Director approval adds the bonus to December payroll");
 await fails(U.emp1, "select generate_payroll(12,2026)", [], /Permission denied/, "employee cannot run payroll");
-const gp = (await one(U.hr, "select generate_payroll(12,2026) g")).g;
+await fails(U.hr, "select generate_payroll(12,2026)", [], /Permission denied/, "HR cannot run payroll (prepares inputs only)");
+const pin = (await one(U.hr, "select payroll_inputs(12,2026) p")).p;
+const pinE1 = pin.rows.find(x => x.employee_id === eEmp1.id);
+ok(pinE1 && Number(pinE1.lop_estimate) === 3 && pinE1.has_salary && Number(pinE1.earnings) === 5000, "HR payroll inputs: LOP 3, salary present, approved bonus listed", pinE1 && { lop: pinE1.lop_estimate, earn: pinE1.earnings });
+const sent = await one(U.hr, "select * from submit_payroll_inputs(12,2026,'All leave approved')");
+ok(sent.summary.employees >= 7 && Number(sent.summary.lop_days) >= 3, "HR sends payroll inputs to Accounts", sent.summary);
+ok((await as(U.acct, "select * from payroll_input_submissions where month=12 and year=2026")).length === 1, "Accounts sees the submitted inputs");
+const gp = (await one(U.acct, "select generate_payroll(12,2026) g")).g;
 ok(gp.payslips_generated === 7 && gp.skipped.length === 1, "7 payslips, manager skipped (no salary)", gp);
 const p1 = await one(null, "select * from payslips where employee_id=$1", [eEmp1.id]);
 console.log("    emp1:", JSON.stringify({ paid: p1.paid_days, lop: p1.lop_days, late: p1.late_marks, gross: p1.gross_earnings, ded: p1.total_deductions, reimb: p1.reimbursements, net: p1.net_pay, cost: p1.employer_cost }));
@@ -333,6 +340,36 @@ ok((await sys("select banned_until is not null b from auth.users where id=$1", [
 ok((await as(U.hr, "select my_roles() r")).length === 0 && (await as(U.hr, "select * from employee_sensitive")).length === 0, "deactivated user loses access immediately");
 await as(U.admin, "select set_login_active($1,true)", [eHr.id]);
 ok((await as(U.hr, "select my_roles() r")).length > 0, "reactivated: access restored");
+
+console.log("\n== HR");
+const dr = await one(U.hr, "insert into disciplinary_records(employee_id, kind, subject, details) values ($1,'written_warning','Repeated late arrival','5 late marks in December') returning *", [eEmp1.id]);
+ok(dr.status === "open" && !!dr.issued_by, "HR issues a written warning");
+ok((await as(U.emp1, "select * from disciplinary_records")).length === 1, "employee sees own warning");
+ok((await as(U.emp2, "select * from disciplinary_records")).length === 0, "colleague cannot see it");
+ok((await as(U.mgr, "select * from disciplinary_records")).length === 0, "manager cannot see it (HR confidential)");
+ok((await as(U.emp1, "update disciplinary_records set status='closed' where id=$1 returning id", [dr.id])).length === 0 && (await sys("select status from disciplinary_records where id=$1", [dr.id]))[0].status === "open", "employee cannot close or edit it");
+const ack = await one(U.emp1, "select * from acknowledge_disciplinary($1,'Traffic issues, will improve')", [dr.id]);
+ok(!!ack.acknowledged_at && ack.status === "open", "employee acknowledges with a response");
+await fails(U.emp2, "select acknowledge_disciplinary($1)", [dr.id], /not found/, "others cannot acknowledge it");
+const [{ n: cyc }] = await as(U.hr, "select kra_start_cycle(2027,1) n");
+ok(cyc >= 7, "HR starts the Q1 2027 appraisal cycle for every active employee", cyc);
+ok((await as(U.hr, "select kra_start_cycle(2027,1) n"))[0].n === 0, "starting the same cycle again adds nothing");
+await fails(U.mgr, "select kra_start_cycle(2027,2)", [], /Permission denied/, "manager cannot start a cycle");
+const ov = (await one(U.hr, "select overview_dashboard() d")).d;
+ok(ov.people.headcount >= 7 && ov.trend.length === 6, "HR overview dashboard works", ov.people);
+const act = (await one(U.hr, "select hr_actions() a")).a;
+ok(act.disciplinary_open === 1 && typeof act.onboarding_tasks === "number", "HR pending actions", act);
+{
+  const o = act.onboarding;
+  const [{ n: inScope }] = await sys("select count(*)::int n from employees e where public.is_onboarding(e.id)");
+  ok(o.not_started + o.in_progress + o.completed + o.confirmed === inScope, "Onboarding pipeline stages are exclusive", { o, inScope });
+  const [{ n: oldHands }] = await sys("select count(*)::int n from employees where status='active' and confirmation_date < local_today() - 90 and date_of_joining < local_today() - 90");
+  const [{ n: notOb }] = await sys("select count(*)::int n from employees e where status='active' and confirmation_date < local_today() - 90 and date_of_joining < local_today() - 90 and not public.is_onboarding(e.id)");
+  ok(oldHands === notOb, "Long-confirmed staff are not counted as onboarding", { oldHands, notOb });
+}
+await fails(U.acct, "select hr_actions()", [], /Permission denied/, "Accounts cannot open HR actions");
+await as(U.hr, "insert into attendance(employee_id, attendance_date, status, source) values ($1,'2026-12-14','absent','manual') on conflict (employee_id, attendance_date) do update set status='absent', source='manual'", [eEmp2.id]);
+ok((await sys("select count(*)::int n from audit_logs where table_name='attendance'"))[0].n >= 1, "HR's manual attendance edit is audited");
 
 console.log("\n== Year rollover");
 const [{ n }] = await as(U.hr, "select allocate_leave_balances(2027) n");
