@@ -5,9 +5,11 @@
   "scripts": {
     "test:db": "node tests/db.test.mjs",
     "build:setup": "node scripts/build-setup.mjs",
-    "test:setup": "node tests/setup.test.mjs"
+    "test:setup": "node tests/setup.test.mjs",
+    "db:push": "node scripts/db-push.mjs"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.3.0"
+    "@electric-sql/pglite": "^0.3.0",
+    "pg": "^8.23.1"
   }
 }

@@ -20,6 +20,5 @@ create function storage.foldername(name text) returns text[] language sql immuta
 grant usage on schema public, auth, storage to anon, authenticated, service_role;
 grant execute on function auth.uid(), auth.role() to anon, authenticated, service_role;
 grant all on storage.objects to anon, authenticated, service_role;
-alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+-- Like newer Supabase projects: no default table privileges (the grants migration adds them).
 alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
