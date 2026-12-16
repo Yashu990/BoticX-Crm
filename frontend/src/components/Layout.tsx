@@ -39,12 +39,9 @@ const groups: { title: string; items: Item[] }[] = [
 
 function Logo() {
   return (
-    <div className="flex items-center gap-2 px-2">
-      <img src="/favicon.svg" alt="" width={32} height={32} />
-      <div className="leading-tight">
-        <div className="text-[15px] font-bold text-white">BoticX Labs</div>
-        <div className="text-[11px] uppercase tracking-widest text-white/60">Office</div>
-      </div>
+    <div className="rounded-lg bg-white px-3 py-3">
+      <img src="/logo-wordmark.png" alt="BoticX Labs" width={280} height={45} className="h-auto w-full max-w-[200px]" />
+      <div className="mt-1 text-[11px] font-semibold uppercase tracking-widest text-accent/70">Office</div>
     </div>
   );
 }
@@ -105,7 +102,7 @@ export function Layout() {
           <button onClick={() => setOpen(!open)} aria-label="Menu" className="flex h-11 w-11 items-center justify-center rounded-md hover:bg-surface">
             {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
-          <span className="font-bold text-accent">BoticX Labs Office</span>
+          <img src="/logo-wordmark.png" alt="BoticX Labs" width={140} height={23} className="h-6 w-auto" />
         </header>
         <main className="flex-1 bg-surface/40 px-4 py-6 md:px-8 md:py-8">
           {!me && (

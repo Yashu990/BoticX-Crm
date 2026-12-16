@@ -7,21 +7,18 @@ import { Button, ErrorNote, Input } from "../components/ui";
 function Shell({ children, title, subtitle }: { children: React.ReactNode; title: string; subtitle: string }) {
   return (
     <div className="grid min-h-full lg:grid-cols-2">
-      <div className="hidden flex-col justify-between bg-accent p-12 text-white lg:flex">
-        <div className="flex items-center gap-3">
-          <img src="/favicon.svg" alt="" width={40} height={40} />
-          <span className="text-xl font-bold">BoticX Labs</span>
-        </div>
+      <div className="hidden flex-col justify-between bg-surface p-12 lg:flex">
+        <img src="/logo.png" alt="BoticX Labs, future proofing ideas" width={450} height={93} className="h-auto w-[340px]" />
         <div>
-          <h1 className="text-[50px] font-bold leading-[1.1] tracking-[-0.6px]">Your office,<br />in one place.</h1>
-          <p className="mt-4 max-w-md text-white/75">Attendance, leave, payslips, reimbursements, appraisals and policies for everyone at BoticX Labs.</p>
+          <h1 className="text-[50px] font-bold leading-[1.1] tracking-[-0.6px] text-accent">Your office,<br />in one place.</h1>
+          <p className="mt-4 max-w-md text-muted">Attendance, leave, payslips, reimbursements, appraisals and policies for everyone at BoticX Labs.</p>
         </div>
-        <p className="text-xs text-white/50">© {new Date().getFullYear()} BoticX Labs LLP</p>
+        <p className="text-xs text-subtle">© {new Date().getFullYear()} BoticX Labs LLP</p>
       </div>
       <div className="flex items-center justify-center p-6">
         <div className="w-full max-w-sm">
           <div className="mb-8 flex items-center gap-2 lg:hidden">
-            <img src="/favicon.svg" alt="" width={32} height={32} /><span className="text-lg font-bold text-accent">BoticX Labs</span>
+            <img src="/logo.png" alt="BoticX Labs, future proofing ideas" width={450} height={93} className="h-auto w-[240px]" />
           </div>
           <h2 className="text-2xl font-bold">{title}</h2>
           <p className="mb-6 mt-1 text-subtle">{subtitle}</p>
