@@ -1,0 +1,10 @@
+project_id = "boticx-office-crm"
+
+[db]
+major_version = 15
+
+[functions.invite-employee]
+verify_jwt = true
+
+[functions.generate-payslips]
+verify_jwt = true

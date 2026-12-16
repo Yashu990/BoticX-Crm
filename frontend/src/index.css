@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+/* Design tokens from degine.md (BoticX brand, system font stack) */
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+
+  --color-primary: #730394;
+  --color-primary-hover: #5f027a;
+  --color-on-primary: #ffffff;
+  --color-accent: #481a54;
+  --color-surface: #f9f0ff;
+  --color-line: #f5f5f5;
+  --color-line-strong: #e7e2ea;
+  --color-ink: #000000;
+  --color-muted: #181818;
+  --color-subtle: #5d5761;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 16px;
+  --radius-xl: 48px;
+
+  --shadow-card: rgba(0, 0, 0, 0.1) 0 0 32px;
+  --shadow-elevated: rgb(97, 31, 105) 0 0 0 1px inset;
+
+  --ease-brand: cubic-bezier(0.165, 0.84, 0.44, 1);
+
+  --text-display: 76px;
+  --text-heading: 50px;
+}
+
+html, body, #root { height: 100%; }
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.56;
+  color: var(--color-ink);
+  background: #fff;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+@layer components {
+  .field {
+    @apply w-full min-h-11 rounded-md border border-line-strong bg-white px-3 py-2 text-sm text-ink
+           transition-colors duration-200 ease-brand placeholder:text-subtle/70
+           focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20
+           disabled:bg-line disabled:text-subtle;
+  }
+  .label { @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-subtle; }
+  .table-wrap { @apply overflow-x-auto rounded-lg border border-line-strong bg-white; }
+  .tbl { @apply w-full text-left text-sm; }
+  .tbl th { @apply whitespace-nowrap border-b border-line-strong bg-surface/60 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-subtle; }
+  .tbl td { @apply border-b border-line px-4 py-3 align-middle; }
+  .tbl tbody tr:last-child td { @apply border-b-0; }
+  .tbl tbody tr { @apply transition-colors duration-200 hover:bg-surface/40; }
+  .prose-policy h1 { @apply mb-3 text-2xl font-bold; }
+  .prose-policy h2 { @apply mt-6 mb-2 text-lg font-bold text-accent; }
+  .prose-policy h3 { @apply mt-4 mb-1 font-semibold; }
+  .prose-policy p { @apply mb-2; }
+  .prose-policy ul { @apply mb-2 list-disc pl-5; }
+  .prose-policy table { @apply my-3 w-full text-sm; }
+  .prose-policy td, .prose-policy th { @apply border border-line-strong px-2 py-1 text-left; }
+}

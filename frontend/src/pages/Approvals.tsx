@@ -1,0 +1,101 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, Paperclip, X } from "lucide-react";
+import { openSignedFile, rpc, supabase, unwrap } from "../lib/supabase";
+import { useAuth } from "../lib/auth";
+import { useAction, useEmployees, useLeaveTypes, empName } from "../lib/data";
+import { fmtDate, fmtMoney, fmtTime } from "../lib/format";
+import { Badge, Button, DataTable, Empty, Input, Modal, PageHeader, Tabs, Textarea } from "../components/ui";
+
+type Kind = "leave" | "comp_off" | "regularization" | "expense";
+const FN: Record<Kind, { fn: string; id: string }> = {
+  leave: { fn: "review_leave", id: "_request_id" },
+  comp_off: { fn: "review_comp_off", id: "_credit_id" },
+  regularization: { fn: "review_regularization", id: "_id" },
+  expense: { fn: "review_expense", id: "_claim_id" },
+};
+
+function Decide({ kind, row, approve, onClose }: { kind: Kind; row: any; approve: boolean; onClose: () => void }) {
+  const [note, setNote] = useState("");
+  const [amount, setAmount] = useState(String(row.policy_limit != null ? Math.min(Number(row.amount), Number(row.policy_limit)) : row.amount ?? ""));
+  const go = useAction(() => rpc(FN[kind].fn, {
+    [FN[kind].id]: row.id, _approve: approve, _note: note || null,
+    ...(kind === "expense" && approve ? { _approved_amount: Number(amount) } : {}),
+  }), { success: approve ? "Approved" : "Rejected", invalidate: [["approvals"], ["dashboard_summary"]], onDone: onClose });
+  return (
+    <Modal open onClose={onClose} title={approve ? "Approve request" : "Reject request"}>
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); go.mutate(undefined); }}>
+        {kind === "expense" && approve && <Input label="Approved amount" type="number" step="0.01" min="0" required value={amount} onChange={(e) => setAmount(e.target.value)} hint={row.policy_limit != null ? `Claimed ${fmtMoney(row.amount)} · policy limit ${fmtMoney(row.policy_limit)}` : `Claimed ${fmtMoney(row.amount)}`} />}
+        <Textarea label={approve ? "Note (optional)" : "Reason for rejection"} required={!approve} value={note} onChange={(e) => setNote(e.target.value)} />
+        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" variant={approve ? "primary" : "danger"} loading={go.isPending}>{approve ? "Approve" : "Reject"}</Button></div>
+      </form>
+    </Modal>
+  );
+}
+
+export default function Approvals() {
+  const { me, isHr, isPayroll } = useAuth();
+  const [tab, setTab] = useState<Kind>("leave");
+  const [status, setStatus] = useState<"pending" | "all">("pending");
+  const [decide, setDecide] = useState<{ row: any; approve: boolean } | null>(null);
+  const emps = useEmployees(true);
+  const types = useLeaveTypes();
+  const table = { leave: "leave_requests", comp_off: "comp_off_credits", regularization: "attendance_regularizations", expense: "expense_claims" }[tab];
+  const order = { leave: "start_date", comp_off: "work_date", regularization: "attendance_date", expense: "expense_date" }[tab];
+
+  const q = useQuery({
+    queryKey: ["approvals", tab, status],
+    queryFn: async () => {
+      let qb = supabase.from(table).select("*").order(order, { ascending: status === "pending" }).limit(200);
+      if (status === "pending") qb = qb.eq("status", "pending");
+      if (me) qb = qb.neq("employee_id", me.id);
+      return unwrap(await qb) as any[];
+    },
+  });
+  const pay = useAction((id: string) => rpc("mark_expense_paid", { _claim_id: id }), { success: "Marked paid", invalidate: [["approvals"]] });
+
+  const who = { key: "e", header: "Employee", cell: (r: any) => <b>{empName(emps.data, r.employee_id)}</b> };
+  const st = { key: "s", header: "Status", cell: (r: any) => <div><Badge value={r.status} />{r.review_note && <div className="mt-1 max-w-48 text-xs text-subtle">{r.review_note}</div>}</div> };
+  const actions = {
+    key: "a", header: "", className: "text-right", cell: (r: any) => r.status === "pending" ? (
+      <div className="flex justify-end gap-1">
+        <Button variant="secondary" onClick={() => setDecide({ row: r, approve: true })}><Check className="h-4 w-4" /> Approve</Button>
+        <Button variant="ghost" onClick={() => setDecide({ row: r, approve: false })}><X className="h-4 w-4" /> Reject</Button>
+      </div>
+    ) : tab === "expense" && r.status === "approved" && isPayroll && !r.payroll_run_id
+      ? <Button variant="ghost" onClick={() => confirm("Mark this claim as paid outside payroll?") && pay.mutate(r.id)}>Mark paid</Button> : null,
+  };
+
+  const cols: Record<Kind, any[]> = {
+    leave: [who,
+      { key: "t", header: "Type", cell: (r: any) => types.data?.find((t) => t.id === r.leave_type_id)?.code },
+      { key: "d", header: "Dates", cell: (r: any) => r.start_date === r.end_date ? fmtDate(r.start_date) : `${fmtDate(r.start_date, "dd MMM")} – ${fmtDate(r.end_date)}` },
+      { key: "n", header: "Days", cell: (r: any) => Number(r.days) },
+      { key: "r", header: "Reason", cell: (r: any) => <div className="max-w-xs">{r.reason ?? "—"}{r.attachment_path && <button className="ml-2 inline-flex items-center gap-1 text-primary" onClick={() => openSignedFile("employee-documents", r.attachment_path)}><Paperclip className="h-3 w-3" />doc</button>}{r.document_required && !r.attachment_path && <div className="text-xs text-amber-700">Certificate pending</div>}</div> },
+      st, actions],
+    comp_off: [who,
+      { key: "d", header: "Worked on", cell: (r: any) => fmtDate(r.work_date, "EEE, dd MMM yyyy") },
+      { key: "r", header: "Reason", cell: (r: any) => r.reason ?? "—" }, st, actions],
+    regularization: [who,
+      { key: "d", header: "Date", cell: (r: any) => fmtDate(r.attendance_date) },
+      { key: "t", header: "Times", cell: (r: any) => `${fmtTime(r.check_in)} – ${fmtTime(r.check_out)}` },
+      { key: "m", header: "As", cell: (r: any) => <Badge value={r.requested_status} /> },
+      { key: "r", header: "Reason", cell: (r: any) => r.reason }, st, actions],
+    expense: [who,
+      { key: "d", header: "Date", cell: (r: any) => fmtDate(r.expense_date) },
+      { key: "c", header: "Category", cell: (r: any) => <div>{r.category}<div className="text-xs text-subtle">{[r.vehicle_mode, r.from_to, r.km && `${r.km} km`, r.quantity && `× ${r.quantity}`].filter(Boolean).join(" · ")}</div></div> },
+      { key: "a2", header: "Amount", cell: (r: any) => <div>{fmtMoney(r.amount)}{r.policy_limit != null && <div className={`text-xs ${Number(r.amount) > Number(r.policy_limit) ? "text-amber-700" : "text-subtle"}`}>Limit {fmtMoney(r.policy_limit)}</div>}{r.late_submission && <div className="text-xs text-red-600">Late submission</div>}</div> },
+      { key: "rc", header: "Receipt", cell: (r: any) => r.receipt_path ? <button className="text-primary" onClick={() => openSignedFile("receipts", r.receipt_path)}><Paperclip className="h-4 w-4" /></button> : <span className="text-xs text-amber-700">None</span> },
+      st, actions],
+  };
+
+  return (
+    <div>
+      <PageHeader title="Approvals" subtitle={isHr ? "All requests across the company" : "Requests from your team"}
+        actions={<select aria-label="Filter" className="field w-auto" value={status} onChange={(e) => setStatus(e.target.value as "pending" | "all")}><option value="pending">Pending</option><option value="all">All (latest 200)</option></select>} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: "leave", label: "Leave" }, { id: "comp_off", label: "Comp off" }, { id: "regularization", label: "Attendance" }, { id: "expense", label: "Reimbursements" }]} />
+      <DataTable rows={q.data} loading={q.isLoading} rowKey={(r) => r.id} columns={cols[tab]} empty={<Empty title={status === "pending" ? "All caught up" : "Nothing found"} />} />
+      {decide && <Decide kind={tab} row={decide.row} approve={decide.approve} onClose={() => setDecide(null)} />}
+    </div>
+  );
+}

@@ -1,0 +1,11 @@
+{
+  "name": "boticx-office-crm-backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:db": "node tests/db.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.0"
+  }
+}
