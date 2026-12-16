@@ -1,10 +1,97 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle } from "lucide-react";
-import { rpc } from "../lib/supabase";
-import { fmtMoney, MONTHS } from "../lib/format";
-import { Card, DataTable, Empty, ErrorNote, Input, PageHeader, Spinner, Stat } from "../components/ui";
+import { AlertTriangle, Download } from "lucide-react";
+import { rpc, supabase, unwrap } from "../lib/supabase";
+import { fmtDate, fmtMoney, MONTHS } from "../lib/format";
+import { Badge, Button, Card, DataTable, Empty, ErrorNote, Input, PageHeader, Spinner, Stat, Tabs } from "../components/ui";
+
+function downloadCsv(name: string, header: string[], rows: (string | number | null | undefined)[][]) {
+  const esc = (v: unknown) => { const t = v == null ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const blob = new Blob([[header, ...rows].map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+interface AttRow { employee_id: string; emp_code: string; full_name: string; department: string | null; region: string; working_days: number; present: number; half_day: number; absent: number; wfh: number; late_marks: number; paid_leave: number; unpaid_leave: number; leave_by_type: Record<string, number>; unmarked: number }
+
+function AttendanceReport() {
+  const now = new Date();
+  const first = new Date(now.getFullYear(), now.getMonth(), 1);
+  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const [from, setFrom] = useState(iso(first));
+  const [to, setTo] = useState(iso(now));
+  const q = useQuery({ queryKey: ["attendance_report", from, to], queryFn: () => rpc<AttRow[]>("attendance_report", { _from: from, _to: to }) });
+  const rows = q.data ?? [];
+  const sum = (k: keyof AttRow) => rows.reduce((s, r) => s + Number(r[k] ?? 0), 0);
+  const types = [...new Set(rows.flatMap((r) => Object.keys(r.leave_by_type ?? {})))].sort();
+  const exportCsv = () => downloadCsv(`attendance-leave_${from}_${to}.csv`,
+    ["Emp code", "Name", "Department", "Region", "Working days", "Present", "Half day", "Absent", "Not marked", "WFH", "Late marks", "Paid leave", "Unpaid leave", ...types.map((t) => `${t} days`)],
+    rows.map((r) => [r.emp_code, r.full_name, r.department, r.region, r.working_days, r.present, r.half_day, r.absent, r.unmarked, r.wfh, r.late_marks, r.paid_leave, r.unpaid_leave, ...types.map((t) => r.leave_by_type?.[t] ?? 0)]));
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end gap-3">
+        <Input label="From" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        <Input label="To" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        <Button variant="secondary" disabled={!rows.length} onClick={exportCsv}><Download className="h-4 w-4" /> Download CSV</Button>
+      </div>
+      {q.error ? <ErrorNote error={q.error} /> : <>
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
+          <Stat label="Employees" value={rows.length} />
+          <Stat label="Absent days" value={sum("absent")} />
+          <Stat label="Days not marked" value={sum("unmarked")} hint="Working days with no attendance or leave" />
+          <Stat label="Late marks" value={sum("late_marks")} />
+          <Stat label="Leave taken" value={sum("paid_leave") + sum("unpaid_leave")} hint={`${sum("unpaid_leave")} unpaid`} />
+        </div>
+        <DataTable rows={rows} loading={q.isLoading} rowKey={(r) => r.employee_id} empty={<Empty title="No employees in this period" />} columns={[
+          { key: "e", header: "Employee", cell: (r) => <div><b>{r.full_name}</b><div className="text-xs text-subtle">{r.emp_code} · {r.department ?? "No department"} · {r.region}</div></div> },
+          { key: "w", header: "Working days", cell: (r) => r.working_days },
+          { key: "p", header: "Present", cell: (r) => <>{r.present}{r.half_day > 0 && <span className="text-xs text-subtle"> + {r.half_day} half</span>}</> },
+          { key: "a", header: "Absent", cell: (r) => r.absent ? <b className="text-red-600">{r.absent}</b> : 0 },
+          { key: "u", header: "Not marked", cell: (r) => r.unmarked ? <b className="text-amber-700">{r.unmarked}</b> : 0 },
+          { key: "h", header: "WFH", cell: (r) => r.wfh },
+          { key: "l", header: "Late", cell: (r) => r.late_marks >= 3 ? <b className="text-amber-700">{r.late_marks}</b> : r.late_marks },
+          { key: "lv", header: "Leave", cell: (r) => Object.keys(r.leave_by_type ?? {}).length ? Object.entries(r.leave_by_type).map(([k, v]) => `${k} ${v}`).join(" · ") : "—" },
+        ]} />
+      </>}
+    </div>
+  );
+}
+
+interface RunRow { id: string; month: number; year: number; status: string; employee_count: number; total_gross: number; total_deductions: number; total_reimbursements: number; total_net: number; total_employer_cost: number; payment_date: string | null; payment_reference: string | null }
+
+function PayrollHistory() {
+  const q = useQuery({ queryKey: ["payroll", "history"], queryFn: async () => unwrap(await supabase.from("payroll_runs").select("*").order("year", { ascending: false }).order("month", { ascending: false }).limit(24)) as RunRow[] });
+  const rows = q.data ?? [];
+  const paid = rows.filter((r) => r.status === "paid");
+  const exportCsv = () => downloadCsv("payroll-history.csv",
+    ["Month", "Status", "Employees", "Gross", "Deductions", "Reimbursements", "Net payout", "Employer cost", "Paid on", "Reference"],
+    rows.map((r) => [`${MONTHS[r.month - 1]} ${r.year}`, r.status, r.employee_count, r.total_gross, r.total_deductions, r.total_reimbursements, r.total_net, r.total_employer_cost, r.payment_date, r.payment_reference]));
+  return (
+    <div className="space-y-5">
+      <div className="flex justify-end"><Button variant="secondary" disabled={!rows.length} onClick={exportCsv}><Download className="h-4 w-4" /> Download CSV</Button></div>
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        <Stat label="Runs (last 24)" value={rows.length} />
+        <Stat label="Paid runs" value={paid.length} />
+        <Stat label="Net paid out" value={fmtMoney(paid.reduce((s, r) => s + Number(r.total_net), 0))} />
+        <Stat label="Employer cost (paid)" value={fmtMoney(paid.reduce((s, r) => s + Number(r.total_employer_cost), 0))} />
+      </div>
+      <DataTable rows={rows} loading={q.isLoading} rowKey={(r) => r.id} empty={<Empty title="No payroll runs yet" />} columns={[
+        { key: "m", header: "Month", cell: (r) => <b>{MONTHS[r.month - 1]} {r.year}</b> },
+        { key: "s", header: "Status", cell: (r) => <Badge value={r.status} /> },
+        { key: "c", header: "Employees", cell: (r) => r.employee_count },
+        { key: "g", header: "Gross", cell: (r) => fmtMoney(r.total_gross) },
+        { key: "d", header: "Deductions", cell: (r) => fmtMoney(r.total_deductions) },
+        { key: "n", header: "Net payout", cell: (r) => <b>{fmtMoney(r.total_net)}</b> },
+        { key: "e", header: "Employer cost", cell: (r) => fmtMoney(r.total_employer_cost) },
+        { key: "p", header: "Paid", cell: (r) => r.payment_date ? <div>{fmtDate(r.payment_date)}<div className="text-xs text-subtle">{r.payment_reference}</div></div> : "—" },
+      ]} />
+    </div>
+  );
+}
 
 /** Single-series horizontal bars: one hue, thin marks, value in text ink, hover title. */
 function BarList({ rows, format = (v: number) => String(v) }: { rows: { label: string; value: number }[]; format?: (v: number) => string }) {
@@ -42,6 +129,19 @@ function MonthColumns({ values, format }: { values: number[]; format: (v: number
 }
 
 export default function Reports() {
+  const [tab, setTab] = useState<"overview" | "attendance" | "payroll">("overview");
+  return (
+    <div>
+      <PageHeader title="Reports" subtitle="Company-wide headcount, attendance, leave, payroll and spend" />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: "overview", label: "Overview" }, { id: "attendance", label: "Attendance & leave" }, { id: "payroll", label: "Payroll history" }]} />
+      {tab === "overview" && <Overview />}
+      {tab === "attendance" && <AttendanceReport />}
+      {tab === "payroll" && <PayrollHistory />}
+    </div>
+  );
+}
+
+function Overview() {
   const y = new Date().getFullYear();
   const [from, setFrom] = useState(`${y}-01-01`);
   const [to, setTo] = useState(`${y}-12-31`);
@@ -67,8 +167,7 @@ export default function Reports() {
 
   return (
     <div>
-      <PageHeader title="HR dashboard" subtitle="Headcount, alerts, payroll and spend at a glance"
-        actions={<div className="flex gap-2"><Input label="From" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /><Input label="To" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>} />
+      <div className="mb-5 flex flex-wrap gap-2"><Input label="From" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /><Input label="To" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
 
       <div className="mb-5 grid grid-cols-2 gap-4 md:grid-cols-5">
         <Stat label="Active" value={h.active} />

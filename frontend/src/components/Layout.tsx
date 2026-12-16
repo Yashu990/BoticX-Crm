@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import clsx from "clsx";
 import {
   LayoutDashboard, Clock, CalendarDays, Wallet, Receipt, Target, FileText, UserRound, CheckSquare,
-  Users, Banknote, LogOut as ExitIcon, Laptop, ShieldCheck, Mail, ClipboardList, BarChart3, Settings, Menu, X, LogOut, Megaphone,
+  Users, Banknote, LogOut as ExitIcon, Laptop, ShieldCheck, Mail, ClipboardList, BarChart3, Settings, Menu, X, LogOut, Megaphone, HandCoins, History,
 } from "lucide-react";
 import { useAuth, type Role } from "../lib/auth";
 import { Avatar } from "./ui";
@@ -22,6 +22,7 @@ const groups: { title: string; items: Item[] }[] = [
   ] },
   { title: "Team", items: [
     { to: "/approvals", label: "Approvals", icon: CheckSquare, roles: ["super_admin", "hr", "manager", "accounts"] },
+    { to: "/compensation", label: "Salary & bonus", icon: HandCoins, roles: ["super_admin", "hr", "manager", "accounts"] },
   ] },
   { title: "HR & Admin", items: [
     { to: "/employees", label: "Employees", icon: Users, roles: ["super_admin", "hr", "accounts"] },
@@ -32,8 +33,9 @@ const groups: { title: string; items: Item[] }[] = [
     { to: "/letters", label: "Letters", icon: Mail, roles: ["super_admin", "hr"] },
     { to: "/announcements", label: "Announcements", icon: Megaphone, roles: ["super_admin", "hr"] },
     { to: "/compliance", label: "Compliance", icon: ClipboardList, roles: ["super_admin", "hr", "accounts"] },
-    { to: "/reports", label: "HR dashboard", icon: BarChart3, roles: ["super_admin", "hr", "accounts"] },
+    { to: "/reports", label: "Reports", icon: BarChart3, roles: ["super_admin", "hr", "accounts"] },
     { to: "/settings", label: "Settings", icon: Settings, roles: ["super_admin", "hr", "accounts"] },
+    { to: "/audit", label: "Audit log", icon: History, roles: ["super_admin"] },
   ] },
 ];
 

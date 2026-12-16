@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { Check, Paperclip, X } from "lucide-react";
 import { openSignedFile, rpc, supabase, unwrap } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
@@ -34,7 +35,16 @@ function Decide({ kind, row, approve, onClose }: { kind: Kind; row: any; approve
 }
 
 export default function Approvals() {
-  const { me, isHr, isPayroll } = useAuth();
+  const { me, isHr, isPayroll, is } = useAuth();
+  const director = is("super_admin");
+  const forDirector = useQuery({
+    queryKey: ["approvals", "director"], enabled: director,
+    queryFn: async () => {
+      const comp = await supabase.from("compensation_requests").select("id", { count: "exact", head: true }).eq("status", "pending");
+      const runs = unwrap(await supabase.from("payroll_runs").select("id").eq("status", "draft").not("submitted_at", "is", null)) as { id: string }[];
+      return { comp: comp.count ?? 0, payroll: runs.length };
+    },
+  });
   const [tab, setTab] = useState<Kind>("leave");
   const [status, setStatus] = useState<"pending" | "all">("pending");
   const [decide, setDecide] = useState<{ row: any; approve: boolean } | null>(null);
@@ -93,6 +103,13 @@ export default function Approvals() {
     <div>
       <PageHeader title="Approvals" subtitle={isHr ? "All requests across the company" : "Requests from your team"}
         actions={<select aria-label="Filter" className="field w-auto" value={status} onChange={(e) => setStatus(e.target.value as "pending" | "all")}><option value="pending">Pending</option><option value="all">All (latest 200)</option></select>} />
+      {director && !!(forDirector.data?.comp || forDirector.data?.payroll) && (
+        <div className="mb-4 flex flex-wrap gap-3 rounded-lg bg-surface p-4 text-sm">
+          <b className="text-accent">Waiting for your approval:</b>
+          {!!forDirector.data?.payroll && <Link to="/payroll" className="font-semibold text-primary hover:underline">{forDirector.data.payroll} payroll run{forDirector.data.payroll > 1 ? "s" : ""}</Link>}
+          {!!forDirector.data?.comp && <Link to="/compensation" className="font-semibold text-primary hover:underline">{forDirector.data.comp} salary / bonus request{forDirector.data.comp > 1 ? "s" : ""}</Link>}
+        </div>
+      )}
       <Tabs value={tab} onChange={setTab} tabs={[{ id: "leave", label: "Leave" }, { id: "comp_off", label: "Comp off" }, { id: "regularization", label: "Attendance" }, { id: "expense", label: "Reimbursements" }]} />
       <DataTable rows={q.data} loading={q.isLoading} rowKey={(r) => r.id} columns={cols[tab]} empty={<Empty title={status === "pending" ? "All caught up" : "Nothing found"} />} />
       {decide && <Decide kind={tab} row={decide.row} approve={decide.approve} onClose={() => setDecide(null)} />}

@@ -28,6 +28,8 @@ const Announcements = lazy(() => import("./pages/Announcements"));
 const Compliance = lazy(() => import("./pages/Compliance"));
 const Reports = lazy(() => import("./pages/Reports"));
 const SettingsPage = lazy(() => import("./pages/Settings"));
+const Compensation = lazy(() => import("./pages/Compensation"));
+const AuditLog = lazy(() => import("./pages/AuditLog"));
 
 const qc = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 30_000 } },
@@ -81,6 +83,8 @@ createRoot(document.getElementById("root")!).render(
                   <Route path="compliance" element={<RoleGate roles={PAY}><Compliance /></RoleGate>} />
                   <Route path="reports" element={<RoleGate roles={PAY}><Reports /></RoleGate>} />
                   <Route path="settings" element={<RoleGate roles={PAY}><SettingsPage /></RoleGate>} />
+                  <Route path="compensation" element={<RoleGate roles={APPROVERS}><Compensation /></RoleGate>} />
+                  <Route path="audit" element={<RoleGate roles={["super_admin"]}><AuditLog /></RoleGate>} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Route>
               </Routes>

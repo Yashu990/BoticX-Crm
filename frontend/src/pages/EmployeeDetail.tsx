@@ -11,6 +11,7 @@ import { ChecklistPanel, DocumentsPanel } from "../components/EmployeePanels";
 import { EmployeeForm, inviteEmployees } from "./Employees";
 import { InitiateExitModal } from "./Exits";
 import { IssueLetterModal } from "./Letters";
+import { RequestCompensationModal } from "./Compensation";
 
 type Tab = "overview" | "personal" | "salary" | "leave" | "roles" | "documents" | "checklists" | "letters";
 
@@ -44,7 +45,9 @@ function PersonalTab({ id }: { id: string }) {
 }
 
 function SalaryTab({ id, currency }: { id: string; currency: string }) {
-  const { isPayroll } = useAuth();
+  const { is, isPayroll } = useAuth();
+  const director = is("super_admin");
+  const [requesting, setRequesting] = useState(false);
   const key = ["employee", id, "salary"];
   const q = useQuery({ queryKey: key, queryFn: async () => unwrap(await supabase.from("salary_structures").select("*").eq("employee_id", id).order("effective_from", { ascending: false })) as any[] });
   const current = q.data?.find((s) => s.effective_from <= todayISO()) ?? q.data?.[0];
@@ -64,9 +67,22 @@ function SalaryTab({ id, currency }: { id: string; currency: string }) {
   }, { success: "Salary structure saved", invalidate: [key], onDone: () => setForm(null) });
 
   const b = breakup.data;
+  const count = q.data?.length ?? 0;
+  // Director edits freely; HR/Accounts may only enter (and correct) the first salary. Later changes need Director approval.
+  const canDirect = director || (isPayroll && count === 0);
+  const canEditRow = director || (isPayroll && count === 1);
+  const blank = { effective_from: todayISO(), auto_split: true, annual_gross: "", pf_applicable: true, esi_applicable: true, pt_applicable: true, tds_monthly: 0 };
   return (
     <div className="space-y-5">
-      {isPayroll && <div className="flex justify-end"><Button onClick={() => setForm({ effective_from: todayISO(), auto_split: true, annual_gross: "", pf_applicable: true, esi_applicable: true, pt_applicable: true, tds_monthly: 0 })}><Plus className="h-4 w-4" /> New salary revision</Button></div>}
+      {isPayroll && !q.isLoading && (
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {!canDirect && <span className="text-sm text-subtle">Salary changes need Director approval.</span>}
+          {canDirect
+            ? <Button onClick={() => setForm(blank)}><Plus className="h-4 w-4" /> {count === 0 ? "Add starting salary" : "New salary revision"}</Button>
+            : <Button onClick={() => setRequesting(true)}><Plus className="h-4 w-4" /> Request revision</Button>}
+          {!director && count > 0 && <Button variant="secondary" onClick={() => setRequesting(true)}>Request bonus / incentive</Button>}
+        </div>
+      )}
       {b && (
         <Card title={`Current structure · effective ${fmtDate(current.effective_from)}`}>
           <div className="grid gap-3 md:grid-cols-4">
@@ -78,7 +94,7 @@ function SalaryTab({ id, currency }: { id: string; currency: string }) {
           </div>
         </Card>
       )}
-      <DataTable rows={q.data} loading={q.isLoading} rowKey={(r) => r.id} empty={<Empty title="No salary structure" hint="Add one so this employee is included in payroll." />} onRowClick={isPayroll ? (r) => setForm({ ...r }) : undefined} columns={[
+      <DataTable rows={q.data} loading={q.isLoading} rowKey={(r) => r.id} empty={<Empty title="No salary structure" hint="Add one so this employee is included in payroll." />} onRowClick={canEditRow ? (r) => setForm({ ...r }) : undefined} columns={[
         { key: "e", header: "Effective from", cell: (r) => fmtDate(r.effective_from) },
         { key: "a", header: "Annual gross", cell: (r) => fmtMoney(r.annual_gross, currency) },
         { key: "g", header: "Gross / month", cell: (r) => <b>{fmtMoney(r.gross_monthly, currency)}</b> },
@@ -105,6 +121,7 @@ function SalaryTab({ id, currency }: { id: string; currency: string }) {
           </form>
         )}
       </Modal>
+      {requesting && <RequestCompensationModal employeeId={id} onClose={() => setRequesting(false)} />}
     </div>
   );
 }
@@ -192,7 +209,8 @@ export function printLetter(content: string) {
 
 export default function EmployeeDetail() {
   const { id = "" } = useParams();
-  const { isHr, isPayroll } = useAuth();
+  const { isHr, isPayroll, is, me } = useAuth();
+  const director = is("super_admin");
   const [tab, setTab] = useState<Tab>("overview");
   const [editing, setEditing] = useState(false);
   const [exit, setExit] = useState(false);
@@ -203,6 +221,8 @@ export default function EmployeeDetail() {
   const probation = useQuery({ queryKey: ["employee", id, "probation"], queryFn: () => rpc<boolean>("is_on_probation", { _employee_id: id }) });
   const confirmEmp = useAction(() => rpc("confirm_employee", { _employee_id: id }), { success: "Employee confirmed: Earned Leave is now available", invalidate: [["employee", id], ["employees"]] });
   const invite = useAction(() => inviteEmployees([id]), { success: (m) => m, invalidate: [["employee", id]] });
+  const setActive = useAction((active: boolean) => rpc("set_login_active", { _employee_id: id, _active: active }),
+    { success: "Login access updated", invalidate: [["employee", id], ["employees"]] });
 
   if (q.isLoading) return <Spinner />;
   const e = q.data;
@@ -219,8 +239,11 @@ export default function EmployeeDetail() {
   return (
     <div>
       <Link to="/employees" className="mb-3 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary hover:underline"><ArrowLeft className="h-4 w-4" /> Employees</Link>
-      <PageHeader title={e.full_name} subtitle={<span className="flex flex-wrap items-center gap-2">{e.emp_code} · {e.designations?.title ?? "No designation"} · {region?.name} <Badge value={e.status} />{probation.data && <Badge value="pending" label="On probation" />}</span>}
-        actions={isHr && <>
+      <PageHeader title={e.full_name} subtitle={<span className="flex flex-wrap items-center gap-2">{e.emp_code} · {e.designations?.title ?? "No designation"} · {region?.name} <Badge value={e.status} />{probation.data && <Badge value="pending" label="On probation" />}{e.login_disabled && <Badge value="rejected" label="Login deactivated" />}</span>}
+        actions={(isHr || director) && <>
+          {director && e.user_id && e.id !== me?.id && (e.login_disabled
+            ? <Button variant="secondary" loading={setActive.isPending} onClick={() => confirm(`Reactivate ${e.full_name}'s login?`) && setActive.mutate(true)}>Reactivate login</Button>
+            : <Button variant="ghost" loading={setActive.isPending} onClick={() => confirm(`Deactivate ${e.full_name}'s login? They are signed out of everything at once and cannot sign in until reactivated.`) && setActive.mutate(false)}>Deactivate login</Button>)}
           {!e.user_id && <Button variant="secondary" loading={invite.isPending} onClick={() => invite.mutate(undefined)}><Mail className="h-4 w-4" /> Send login invite</Button>}
           {probation.data && <Button variant="secondary" loading={confirmEmp.isPending} onClick={() => confirm(`Confirm ${e.full_name} today?`) && confirmEmp.mutate(undefined)}>Confirm employee</Button>}
           {e.status === "active" && <Button variant="ghost" onClick={() => setExit(true)}>Initiate exit</Button>}
@@ -236,7 +259,7 @@ export default function EmployeeDetail() {
               {[["Department", depts.data?.find((d) => d.id === e.department_id)?.name], ["Reporting manager", empName(emps.data, e.reporting_manager_id)],
                 ["Employment type", titleCase(e.employment_type)], ["Work location", e.work_location], ["Gender", titleCase(e.gender)], ["Date of birth", fmtDate(e.date_of_birth)],
                 ["Date of joining", fmtDate(e.date_of_joining)], ["Probation ends", fmtDate(e.probation_end_date)], ["Confirmed on", fmtDate(e.confirmation_date)],
-                ["Exit date", fmtDate(e.date_of_exit)], ["Region / currency", `${region?.name ?? ""} · ${region?.currency ?? ""}`], ["Login", e.user_id ? "Linked" : "Not invited"]].map(([k, v]) => (
+                ["Exit date", fmtDate(e.date_of_exit)], ["Region / currency", `${region?.name ?? ""} · ${region?.currency ?? ""}`], ["Login", !e.user_id ? "Not invited" : e.login_disabled ? "Deactivated" : "Active"]].map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3 border-b border-line pb-2"><dt className="text-subtle">{k}</dt><dd className="text-right font-medium">{v || "—"}</dd></div>
               ))}
             </dl>
