@@ -39,6 +39,32 @@ const groups: { title: string; items: Item[] }[] = [
   ] },
 ];
 
+// The Director sees the company, not a personal workspace: no attendance, leave, payslips or claims of their own.
+const directorGroups: { title: string; items: Item[] }[] = [
+  { title: "", items: [{ to: "/", label: "Company overview", icon: LayoutDashboard }] },
+  { title: "Decisions", items: [
+    { to: "/approvals", label: "Approvals", icon: CheckSquare },
+    { to: "/compensation", label: "Salary & bonus", icon: HandCoins },
+    { to: "/payroll", label: "Payroll", icon: Banknote },
+    { to: "/kra", label: "Performance (KRA)", icon: Target },
+    { to: "/policies", label: "Policies", icon: FileText },
+  ] },
+  { title: "Company", items: [
+    { to: "/employees", label: "Employees", icon: Users },
+    { to: "/reports", label: "Reports", icon: BarChart3 },
+    { to: "/exits", label: "Exit & FnF", icon: ExitIcon },
+    { to: "/assets", label: "Assets", icon: Laptop },
+    { to: "/insurance", label: "Insurance", icon: ShieldCheck },
+    { to: "/letters", label: "Letters", icon: Mail },
+    { to: "/announcements", label: "Announcements", icon: Megaphone },
+    { to: "/compliance", label: "Compliance", icon: ClipboardList },
+  ] },
+  { title: "System", items: [
+    { to: "/settings", label: "Settings", icon: Settings },
+    { to: "/audit", label: "Audit log", icon: History },
+  ] },
+];
+
 function Logo() {
   return (
     <div className="rounded-lg bg-white px-3 py-3">
@@ -57,7 +83,7 @@ export function Layout() {
   const nav = (
     <nav className="flex h-full flex-col gap-5 overflow-y-auto bg-accent px-3 py-5" aria-label="Main">
       <Logo />
-      {groups.map((g) => {
+      {(is("super_admin") ? directorGroups : groups).map((g) => {
         const items = g.items.filter((i) => !i.roles || is(...i.roles));
         if (!items.length) return null;
         return (
@@ -80,10 +106,10 @@ export function Layout() {
       <div className="mt-auto rounded-lg bg-white/10 p-3 text-white">
         <div className="flex items-center gap-2">
           <Avatar name={me?.full_name ?? session?.user.email} url={me?.avatar_url} size={36} />
-          <div className="min-w-0 flex-1">
+          <NavLink to="/profile" className="min-w-0 flex-1 rounded hover:underline" title="My profile">
             <div className="truncate text-sm font-semibold">{me?.full_name ?? session?.user.email}</div>
             <div className="truncate text-xs text-white/60">{me?.emp_code ?? ""} {roles.filter((r) => r !== "employee").map((r) => r.replace("_", " ")).join(", ")}</div>
-          </div>
+          </NavLink>
           <button onClick={signOut} aria-label="Sign out" className="flex h-11 w-11 items-center justify-center rounded-md hover:bg-white/10"><LogOut className="h-4 w-4" /></button>
         </div>
       </div>

@@ -94,7 +94,7 @@ function PayrollHistory() {
 }
 
 /** Single-series horizontal bars: one hue, thin marks, value in text ink, hover title. */
-function BarList({ rows, format = (v: number) => String(v) }: { rows: { label: string; value: number }[]; format?: (v: number) => string }) {
+export function BarList({ rows, format = (v: number) => String(v) }: { rows: { label: string; value: number }[]; format?: (v: number) => string }) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   if (!rows.length) return <Empty title="No data" />;
   return (
