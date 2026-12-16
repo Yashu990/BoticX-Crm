@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:db": "node tests/db.test.mjs"
+    "test:db": "node tests/db.test.mjs",
+    "build:setup": "node scripts/build-setup.mjs",
+    "test:setup": "node tests/setup.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.3.0"

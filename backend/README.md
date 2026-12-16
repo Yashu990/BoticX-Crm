@@ -35,7 +35,8 @@ supabase secrets set SMTP_HOST=smtp.hostinger.com SMTP_PORT=465 \
   EMAIL_FROM="BoticX Labs HR <hr@yourdomain.com>"
 ```
 
-No CLI? Paste each migration file into **Dashboard → SQL Editor**, in filename order, then paste `seed.sql`.
+**No CLI (easiest):** in **Dashboard → SQL Editor**, paste and run [`supabase/setup/01_database.sql`](supabase/setup/01_database.sql). It holds all migrations and the seed in one transaction and refuses to run twice. Then follow section 3.
+After changing a migration or the seed, rebuild it with `npm run build:setup` and check it with `npm run test:setup`.
 
 ## 2. Dashboard settings
 
@@ -45,17 +46,8 @@ No CLI? Paste each migration file into **Dashboard → SQL Editor**, in filename
 
 ## 3. Create the first super admin
 
-1. Dashboard → Authentication → Users → **Add user** (your email + password, auto-confirm).
-2. SQL Editor:
-
-```sql
-insert into public.employees (first_name, last_name, email, date_of_joining, region_id)
-select 'Your', 'Name', 'you@example.com', '2024-01-01', id from public.regions where code = 'IN';
--- emp_code (BTX-001…) is generated and the login is linked by email automatically
-
-insert into public.user_roles (user_id, role)
-select id, 'super_admin' from auth.users where email = 'you@example.com';
-```
+1. Dashboard → Authentication → Users → **Add user** (your email + password, tick Auto Confirm).
+2. Open [`supabase/setup/02_super_admin.sql`](supabase/setup/02_super_admin.sql), set your email and name at the top, then paste it into the SQL Editor and run it. It is safe to run again.
 
 Everyone else is added from the app (**Employees → Add employee**, then **Invite**).
 
