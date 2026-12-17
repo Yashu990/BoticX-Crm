@@ -34,6 +34,9 @@ const Onboarding = lazy(() => import("./pages/Onboarding"));
 const Documents = lazy(() => import("./pages/Documents"));
 const Disciplinary = lazy(() => import("./pages/Disciplinary"));
 const PayrollInputs = lazy(() => import("./pages/PayrollInputs"));
+const EmployeeWizard = lazy(() => import("./pages/EmployeeWizard"));
+const BulkImport = lazy(() => import("./pages/BulkImport"));
+const Recruitment = lazy(() => import("./pages/Recruitment"));
 
 const qc = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 30_000 } },
@@ -77,6 +80,10 @@ createRoot(document.getElementById("root")!).render(
                   <Route path="profile" element={<Profile />} />
                   <Route path="approvals" element={<RoleGate roles={APPROVERS}><Approvals /></RoleGate>} />
                   <Route path="employees" element={<RoleGate roles={PAY}><Employees /></RoleGate>} />
+                  <Route path="employees/new" element={<RoleGate roles={HR}><EmployeeWizard /></RoleGate>} />
+                  <Route path="employees/import" element={<RoleGate roles={HR}><BulkImport /></RoleGate>} />
+                  <Route path="employees/:id/edit" element={<RoleGate roles={HR}><EmployeeWizard /></RoleGate>} />
+                  <Route path="recruitment" element={<RoleGate roles={HR}><Recruitment /></RoleGate>} />
                   <Route path="employees/:id" element={<RoleGate roles={APPROVERS}><EmployeeDetail /></RoleGate>} />
                   <Route path="payroll" element={<RoleGate roles={PAY}><Payroll /></RoleGate>} />
                   <Route path="exits" element={<RoleGate roles={PAY}><Exits /></RoleGate>} />
@@ -92,7 +99,7 @@ createRoot(document.getElementById("root")!).render(
                   <Route path="documents" element={<RoleGate roles={HR}><Documents /></RoleGate>} />
                   <Route path="disciplinary" element={<RoleGate roles={HR}><Disciplinary /></RoleGate>} />
                   <Route path="payroll-inputs" element={<RoleGate roles={PAY}><PayrollInputs /></RoleGate>} />
-                  <Route path="audit" element={<RoleGate roles={["super_admin"]}><AuditLog /></RoleGate>} />
+                  <Route path="audit" element={<RoleGate roles={HR}><AuditLog /></RoleGate>} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Route>
               </Routes>

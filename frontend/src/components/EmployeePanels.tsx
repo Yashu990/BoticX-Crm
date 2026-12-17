@@ -7,7 +7,7 @@ import { useAction } from "../lib/data";
 import { fmtDate } from "../lib/format";
 import { Badge, Button, Card, Empty, Input, Select, Spinner } from "./ui";
 
-export const DOC_TYPES = ["pan", "aadhaar_masked", "photo", "education", "experience", "relieving", "payslips_previous", "cheque", "offer_signed", "nda_signed", "medical", "other"];
+export const DOC_TYPES = ["pan", "aadhaar_masked", "address_proof", "photo", "education", "experience", "relieving", "payslips_previous", "cheque", "offer_signed", "nda_signed", "medical", "other"];
 
 export function DocumentsPanel({ employeeId }: { employeeId: string }) {
   const { isHr } = useAuth();

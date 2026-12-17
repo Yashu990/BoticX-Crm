@@ -3,26 +3,27 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { addMonths, differenceInCalendarDays, parseISO } from "date-fns";
 import { rpc, supabase, unwrap } from "../lib/supabase";
-import { useAction, useSettings } from "../lib/data";
+import { useAction, useSettings, useTabParam } from "../lib/data";
 import { fmtDate } from "../lib/format";
-import { Badge, Button, DataTable, Modal, PageHeader, Tabs } from "../components/ui";
+import { Plus } from "lucide-react";
+import { Avatar, Badge, Button, DataTable, Modal, Panel, Tabs } from "../components/ui";
 import { ChecklistPanel } from "../components/EmployeePanels";
 
 interface Row {
   id: string; emp_code: string; full_name: string; date_of_joining: string; employment_type: string; status: string;
-  confirmation_date: string | null; probation_end_date: string | null;
+  confirmation_date: string | null; probation_end_date: string | null; avatar_url: string | null;
   departments: { name: string } | null; designations: { title: string } | null;
 }
 
 export default function Onboarding() {
   const settings = useSettings();
-  const [tab, setTab] = useState<"joining" | "probation">("joining");
+  const [tab, setTab] = useTabParam<"all" | "progress" | "completed" | "probation">("all");
   const [open, setOpen] = useState<Row | null>(null);
 
   const emps = useQuery({
     queryKey: ["onboarding", "employees"],
     queryFn: async () => unwrap(await supabase.from("employees")
-      .select("id, emp_code, full_name, date_of_joining, employment_type, status, confirmation_date, probation_end_date, departments(name), designations(title)")
+      .select("id, emp_code, full_name, avatar_url, date_of_joining, employment_type, status, confirmation_date, probation_end_date, departments(name), designations(title)")
       .in("status", ["active", "on_notice"]).order("date_of_joining", { ascending: false })) as unknown as Row[],
   });
   const progress = useQuery({
@@ -41,29 +42,34 @@ export default function Onboarding() {
   const probation = (emps.data ?? []).filter((r) => !r.confirmation_date && ["full_time", "part_time"].includes(r.employment_type))
     .sort((a, b) => probEnd(a).localeCompare(probEnd(b)));
 
-  return (
-    <div>
-      <PageHeader title="Onboarding" subtitle="Joining checklists for new employees, probation and confirmation"
-        actions={<Link to="/employees"><Button>Add employee</Button></Link>} />
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: "joining", label: `Joining checklists (${joining.length})` }, { id: "probation", label: `On probation (${probation.length})` }]} />
+  const pctOf = (id: string) => Number(pg(id)?.completion_pct ?? 0);
+  const done = joining.filter((r) => pctOf(r.id) >= 100);
+  const going = joining.filter((r) => pctOf(r.id) < 100);
+  const list = tab === "progress" ? going : tab === "completed" ? done : joining;
+  const barColor = (v: number) => (v >= 60 ? "bg-green-500" : v >= 30 ? "bg-amber-500" : "bg-red-500");
 
-      {tab === "joining" && (
-        <DataTable rows={joining} loading={emps.isLoading} rowKey={(r) => r.id} onRowClick={setOpen}
-          empty={<p className="p-6 text-center text-subtle">No one is onboarding right now.</p>} columns={[
-            { key: "e", header: "Employee", cell: (r) => <div><b>{r.full_name}</b><div className="text-xs text-subtle">{r.emp_code} · {r.designations?.title ?? "—"}</div></div> },
+  return (
+    <Panel title="Onboarding" action={<Link to="/employees/new?from=onboarding"><Button><Plus className="h-4 w-4" /> New Onboarding</Button></Link>}>
+      <Tabs variant="underline" value={tab} onChange={setTab} tabs={[
+        { id: "all", label: `All (${joining.length})` }, { id: "progress", label: `In Progress (${going.length})` },
+        { id: "completed", label: `Completed (${done.length})` }, { id: "probation", label: `Probation (${probation.length})` },
+      ]} />
+
+      {tab !== "probation" && (
+        <DataTable rows={list} loading={emps.isLoading} rowKey={(r) => r.id} onRowClick={setOpen}
+          empty={<p className="p-6 text-center text-muted">No one here. New joiners appear until they are confirmed.</p>} columns={[
+            { key: "e", header: "Employee", cell: (r) => <div className="flex items-center gap-2"><Avatar name={r.full_name} url={r.avatar_url} size={32} /><b>{r.full_name}</b></div> },
             { key: "d", header: "Department", cell: (r) => r.departments?.name ?? "—" },
-            { key: "j", header: "Joined", cell: (r) => fmtDate(r.date_of_joining) },
-            { key: "p", header: "Checklist", cell: (r) => {
-              const p = pg(r.id);
-              if (!p) return <span className="text-subtle">Not started</span>;
+            { key: "j", header: "Start Date", cell: (r) => fmtDate(r.date_of_joining) },
+            { key: "p", header: "Progress", cell: (r) => {
+              const v = pctOf(r.id);
               return (
-                <div className="min-w-[140px]">
-                  <div className="mb-1 flex justify-between text-xs"><span>{p.completed_items}/{p.total_items} done</span><b>{p.completion_pct}%</b></div>
-                  <div className="h-2 rounded-full bg-surface"><div className="h-2 rounded-full bg-primary" style={{ width: `${p.completion_pct}%` }} /></div>
+                <div className="flex min-w-[160px] items-center gap-3" title={pg(r.id) ? `${pg(r.id)!.completed_items}/${pg(r.id)!.total_items} checklist items done` : "Checklist not started"}>
+                  <div className="h-2 flex-1 rounded-full bg-surface"><div className={`h-2 rounded-full ${barColor(v)}`} style={{ width: `${Math.max(v, 3)}%` }} /></div>
+                  <b className="w-10 text-right tabular-nums">{v}%</b>
                 </div>
               );
             } },
-            { key: "a", header: "", cell: () => <span className="text-sm font-semibold text-primary">Open checklist</span> },
           ]} />
       )}
 
@@ -86,6 +92,6 @@ export default function Onboarding() {
           <div className="mt-4 text-right"><Link to={`/employees/${open.id}`} className="text-sm font-semibold text-primary hover:underline">Open full profile</Link></div>
         </Modal>
       )}
-    </div>
+    </Panel>
   );
 }

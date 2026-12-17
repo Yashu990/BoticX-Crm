@@ -1,12 +1,12 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Download, Send } from "lucide-react";
+import { AlertTriangle, Check, Circle, Clock, Download, Send } from "lucide-react";
 import { rpc } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import { useAction } from "../lib/data";
 import { fmtDate, fmtDateTime, fmtMoney, MONTHS } from "../lib/format";
-import { Badge, Button, Card, DataTable, ErrorNote, Input, Modal, PageHeader, Textarea } from "../components/ui";
+import { Badge, Button, Card, DataTable, ErrorNote, Input, Modal, Panel, Textarea } from "../components/ui";
 import { downloadCsv } from "./Reports";
 
 export interface InputRow {
@@ -15,11 +15,11 @@ export interface InputRow {
   paid_leave: number; unpaid_leave: number; unmarked: number; lop_estimate: number;
   joined_this_month: boolean; exiting_this_month: boolean; date_of_joining: string; date_of_exit: string | null;
   has_salary: boolean; salary_change: { effective_from: string; annual_gross: number } | null;
-  earnings: number; deductions: number; pending_leave: number; pending_corrections: number;
+  earnings: number; deductions: number; pending_leave: number; pending_corrections: number; monthly_gross: number | null;
 }
 export interface Inputs {
   month: number; year: number; from: string; to: string; strict_attendance: boolean; rows: InputRow[];
-  submission: { submitted_at: string; notes: string | null; submitted_by: string | null } | null; payroll_status: string | null;
+  submission: { submitted_at: string; notes: string | null; submitted_by: string | null } | null; payroll_status: string | null; pending_compensation: number;
 }
 
 function prevMonth() {
@@ -54,30 +54,57 @@ export default function PayrollInputs() {
       r.unpaid_leave, r.unmarked, r.lop_estimate, r.joined_this_month ? r.date_of_joining : "", r.exiting_this_month ? r.date_of_exit : "",
       r.salary_change?.effective_from, r.earnings, r.deductions]));
 
+  const hold = (r: InputRow) => !r.has_salary || r.pending_leave + r.pending_corrections > 0;
+  const ready = rows.filter((r) => !hold(r)).length;
+  const payout = rows.reduce((sum, r) => {
+    const g = Number(r.monthly_gross ?? 0);
+    const lop = r.working_days ? Math.min(Number(r.lop_estimate) / r.working_days, 1) : 0;
+    return sum + (g ? g * (1 - lop) + Number(r.earnings) - Number(r.deductions) : 0);
+  }, 0);
+  const pendLeave = rows.reduce((s2, r) => s2 + r.pending_leave, 0);
+  const pendCorr = rows.reduce((s2, r) => s2 + r.pending_corrections, 0);
+  type St = "done" | "progress" | "pending";
+  const steps: { label: string; st: St; hint: string; to?: string }[] = [
+    { label: "Update Attendance Data", st: pendCorr ? "progress" : "done", hint: pendCorr ? `${pendCorr} attendance correction(s) pending` : "Attendance is final", to: pendCorr ? "/approvals" : "/attendance?tab=company" },
+    { label: "Verify Leave & Adjustments", st: pendLeave ? "progress" : "done", hint: pendLeave ? `${pendLeave} leave request(s) pending` : "Leave and adjustments checked", to: pendLeave ? "/leave?tab=all" : "/payroll?tab=adjustments" },
+    { label: "Review Salary Changes", st: blockers || d?.pending_compensation ? "progress" : "done", hint: [blockers && `${blockers} without salary`, d?.pending_compensation && `${d.pending_compensation} salary request(s) with the Director`].filter(Boolean).join(" · ") || "No open salary changes", to: "/compensation" },
+    { label: "Send to Accounts for Processing", st: d?.submission ? "done" : "pending", hint: d?.submission ? `Sent ${fmtDateTime(d.submission.submitted_at)}` : "Not sent yet" },
+  ];
+  const stBadge: Record<St, ReactNode> = {
+    done: <span className="inline-flex items-center gap-1 rounded-md bg-green-50 px-2 py-0.5 text-xs font-semibold text-green-700"><Check className="h-3.5 w-3.5" aria-hidden /> Completed</span>,
+    progress: <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700"><Clock className="h-3.5 w-3.5" aria-hidden /> In Progress</span>,
+    pending: <span className="inline-flex items-center gap-1 rounded-md bg-surface px-2 py-0.5 text-xs font-semibold text-muted"><Circle className="h-3.5 w-3.5" aria-hidden /> Pending</span>,
+  };
+  const tiles = [
+    { label: "Total Employees", value: rows.length, cls: "bg-[#edf4fd]" }, { label: "Payroll Ready", value: ready, cls: "bg-[#eefaf2]" },
+    { label: "On Hold", value: rows.length - ready, cls: "bg-[#fff0f2]" }, { label: "Est. Payout", value: fmtMoney(Math.round(payout)), cls: "bg-[#f4f0ff]" },
+  ];
+
   return (
-    <div>
-      <PageHeader title="Payroll inputs" subtitle="HR checks the month's attendance, leave, joiners, exits and changes, then sends them to Accounts to run payroll."
-        actions={<>
-          <Button variant="secondary" onClick={exportCsv} disabled={!rows.length}><Download className="h-4 w-4" /> CSV</Button>
-          {isHr && <Button onClick={() => setSend(true)} disabled={!rows.length || locked}><Send className="h-4 w-4" /> {d?.submission ? "Send again" : "Send to Accounts"}</Button>}
-        </>} />
-
-      <div className="mb-4 flex flex-wrap items-end gap-4">
-        <div className="w-[200px]"><Input label="Payroll month" type="month" value={ym} onChange={(e) => setYm(e.target.value)} /></div>
-        {d?.submission
-          ? <Badge value="approved" label={`Sent ${fmtDateTime(d.submission.submitted_at)}${d.submission.submitted_by ? ` by ${d.submission.submitted_by}` : ""}`} />
-          : <Badge value="pending" label="Not sent to Accounts yet" />}
-        {d?.payroll_status && <Badge value={d.payroll_status} label={`Payroll: ${d.payroll_status}`} />}
-      </div>
-      {q.error && <ErrorNote error={q.error} />}
-
-      {d && (
-        <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[["Employees", rows.length], ["LOP days (estimate)", totals.lop], ["Earnings added", fmtMoney(totals.earn)], ["Deductions added", fmtMoney(totals.ded)]].map(([k, v]) => (
-            <div key={k} className="rounded-lg bg-white p-4 shadow-card"><div className="text-sm text-muted">{k}</div><div className="text-2xl font-bold tabular-nums text-ink">{v}</div></div>
-          ))}
+    <div className="space-y-5">
+      <Panel title="Payroll (Preparation)" action={<div className="flex items-end gap-2">
+        <div className="w-[180px]"><Input label="Month" type="month" value={ym} onChange={(e) => setYm(e.target.value)} /></div>
+        <Button variant="secondary" onClick={exportCsv} disabled={!rows.length} aria-label="Download CSV"><Download className="h-4 w-4" /></Button>
+      </div>}>
+        {q.error && <ErrorNote error={q.error} />}
+        <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
+          {tiles.map((t) => <div key={t.label} className={`rounded-lg p-4 ${t.cls}`}><div className="text-sm font-semibold text-ink">{t.label}</div><div className="text-2xl font-bold tabular-nums text-ink">{d ? t.value : "…"}</div></div>)}
         </div>
-      )}
+        <h3 className="mb-2 font-bold text-ink">Payroll Process</h3>
+        <ul className="divide-y divide-line">
+          {steps.map((x) => (
+            <li key={x.label} className="flex flex-wrap items-center gap-3 py-2.5">
+              <span className={`flex h-6 w-6 items-center justify-center rounded-full ${x.st === "done" ? "bg-green-500 text-white" : "border-2 border-line-strong"}`} aria-hidden>{x.st === "done" && <Check className="h-3.5 w-3.5" />}</span>
+              <div className="min-w-0 flex-1">{x.to ? <Link to={x.to} className="font-medium text-ink hover:text-primary">{x.label}</Link> : <span className="font-medium text-ink">{x.label}</span>}<div className="text-xs text-muted">{x.hint}</div></div>
+              {stBadge[x.st]}
+            </li>
+          ))}
+        </ul>
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
+          {d?.payroll_status && <Badge value={d.payroll_status} label={`Payroll: ${d.payroll_status}`} />}
+          {isHr && <Button onClick={() => setSend(true)} disabled={!rows.length || locked}><Send className="h-4 w-4" /> {d?.submission ? "Prepare Payroll again" : "Prepare Payroll"}</Button>}
+        </div>
+      </Panel>
 
       {(blockers > 0 || pendings > 0) && (
         <div className="mb-4 flex items-start gap-2 rounded-md bg-amber-50 p-3 text-sm text-amber-800" role="alert">
@@ -90,6 +117,7 @@ export default function PayrollInputs() {
         </div>
       )}
 
+      <Panel title="Employee Inputs">
       <DataTable rows={rows} loading={q.isLoading} rowKey={(r) => r.employee_id} columns={[
         { key: "e", header: "Employee", cell: (r) => (
           <div>
@@ -113,6 +141,7 @@ export default function PayrollInputs() {
         { key: "pd", header: "Pending", cell: (r) => (r.pending_leave + r.pending_corrections) ? <Badge value="pending" label={`${r.pending_leave + r.pending_corrections}`} /> : "—" },
       ]} />
       <p className="mt-3 text-xs text-subtle">LOP = unpaid leave + absent + ½ per half day + ½ day for every 3 late marks{d?.strict_attendance ? " + unmarked days" : ""}. Payroll recalculates this when Accounts runs it.</p>
+      </Panel>
 
       {send && d && (
         <Modal open title={`Send ${MONTHS[month - 1]} ${year} inputs to Accounts`} onClose={() => setSend(false)}>

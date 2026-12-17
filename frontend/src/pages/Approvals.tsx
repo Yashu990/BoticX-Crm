@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Check, Paperclip, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Clock, FileCheck2, LogOut as ExitIcon, Receipt, Target, CalendarDays, CalendarClock, UserPlus } from "lucide-react";
+import { Paperclip, X } from "lucide-react";
 import { openSignedFile, rpc, supabase, unwrap } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { useAction, useEmployees, useLeaveTypes, empName } from "../lib/data";
+import { useAction, useEmployees, useLeaveTypes, useTabParam, empName } from "../lib/data";
+import { useHrActions } from "./HrDashboard";
+import { useSearchParams } from "react-router-dom";
 import { fmtDate, fmtMoney, fmtTime } from "../lib/format";
-import { Badge, Button, DataTable, Empty, Input, Modal, PageHeader, Tabs, Textarea } from "../components/ui";
+import { Badge, Button, DataTable, Empty, Input, Modal, PageHeader, Panel, Spinner, Tabs, Textarea } from "../components/ui";
 
 type Kind = "leave" | "comp_off" | "regularization" | "expense";
 const FN: Record<Kind, { fn: string; id: string }> = {
@@ -34,7 +37,7 @@ function Decide({ kind, row, approve, onClose }: { kind: Kind; row: any; approve
   );
 }
 
-export default function Approvals() {
+function ApprovalsQueue({ hub = false }: { hub?: boolean }) {
   const { me, isHr, isPayroll, is } = useAuth();
   const director = is("super_admin");
   const forDirector = useQuery({
@@ -45,7 +48,7 @@ export default function Approvals() {
       return { comp: comp.count ?? 0, payroll: runs.length };
     },
   });
-  const [tab, setTab] = useState<Kind>("leave");
+  const [tab, setTab] = useTabParam<Kind>("leave", "kind");
   const [status, setStatus] = useState<"pending" | "all">("pending");
   const [decide, setDecide] = useState<{ row: any; approve: boolean } | null>(null);
   const emps = useEmployees(true);
@@ -101,6 +104,7 @@ export default function Approvals() {
 
   return (
     <div>
+      {hub && <Link to="/approvals" className="mb-2 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary hover:underline"><ChevronLeft className="h-4 w-4" /> All approvals</Link>}
       <PageHeader title="Approvals" subtitle={isHr ? "All requests across the company" : "Requests from your team"}
         actions={<select aria-label="Filter" className="field w-auto" value={status} onChange={(e) => setStatus(e.target.value as "pending" | "all")}><option value="pending">Pending</option><option value="all">All (latest 200)</option></select>} />
       {director && !!(forDirector.data?.comp || forDirector.data?.payroll) && (
@@ -115,4 +119,54 @@ export default function Approvals() {
       {decide && <Decide kind={tab} row={decide.row} approve={decide.approve} onClose={() => setDecide(null)} />}
     </div>
   );
+}
+
+/** HR: approvals hub (master UI screen 14). */
+function ApprovalsHub() {
+  const h = useHrActions();
+  const extra = useQuery({
+    queryKey: ["approvals", "hub-extra"],
+    queryFn: async () => {
+      const c = async (t: string) => (await supabase.from(t).select("id", { count: "exact", head: true }).eq("status", "pending")).count ?? 0;
+      const [comp_off, expense] = await Promise.all([c("comp_off_credits"), c("expense_claims")]);
+      return { comp_off, expense };
+    },
+  });
+  if (h.isLoading) return <Spinner />;
+  const a = h.data;
+  const items = [
+    { label: "Leave Approvals", n: a?.leave_pending ?? 0, to: "/approvals?view=queue&kind=leave", icon: CalendarDays, tone: "bg-[#fff6e9] text-[#c26d00]" },
+    { label: "Onboarding Approvals", n: a?.onboarding_tasks ?? 0, to: "/onboarding", icon: UserPlus, tone: "bg-[#f4f0ff] text-[#6d4ce6]" },
+    { label: "Document Verifications", n: a?.documents_to_verify ?? 0, to: "/documents?tab=employee", icon: FileCheck2, tone: "bg-[#edf4fd] text-[#2f80ed]" },
+    { label: "Appraisal Approvals", n: a?.appraisal_reviews ?? 0, to: "/kra?tab=cycle", icon: Target, tone: "bg-[#fff0f2] text-[#e5484d]" },
+    { label: "Exit Clearances", n: a?.exit_clearance ?? 0, to: "/exits?tab=clearance", icon: ExitIcon, tone: "bg-[#fff0f2] text-[#e5484d]" },
+    // Shown only when something is waiting, so nothing is missed
+    ...(a?.corrections_pending ? [{ label: "Attendance Corrections", n: a.corrections_pending, to: "/approvals?view=queue&kind=regularization", icon: CalendarClock, tone: "bg-[#eefaf2] text-green-700" }] : []),
+    ...(extra.data?.comp_off ? [{ label: "Comp Off Requests", n: extra.data.comp_off, to: "/approvals?view=queue&kind=comp_off", icon: Clock, tone: "bg-[#eefaf2] text-green-700" }] : []),
+    ...(extra.data?.expense ? [{ label: "Reimbursements", n: extra.data.expense, to: "/approvals?view=queue&kind=expense", icon: Receipt, tone: "bg-[#eefaf2] text-green-700" }] : []),
+  ];
+  return (
+    <Panel title="Approvals">
+      <ul className="divide-y divide-line">
+        {items.map(({ label, n, to, icon: Icon, tone }) => (
+          <li key={label}>
+            <Link to={to} className="flex min-h-14 items-center gap-3 px-1 hover:bg-surface/50">
+              <span className={`flex h-9 w-9 items-center justify-center rounded-md ${tone}`} aria-hidden><Icon className="h-5 w-5" /></span>
+              <span className="flex-1 font-semibold text-ink">{label}</span>
+              <span className={`min-w-8 rounded-md px-2 py-0.5 text-center text-sm font-bold tabular-nums ${n ? "bg-red-50 text-red-600" : "bg-surface text-muted"}`}>{n}</span>
+              <ChevronRight className="h-4 w-4 text-muted" aria-hidden />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+export default function Approvals() {
+  const { is } = useAuth();
+  const [sp] = useSearchParams();
+  const hrOnly = is("hr") && !is("super_admin");
+  if (hrOnly && sp.get("view") !== "queue") return <ApprovalsHub />;
+  return <ApprovalsQueue hub={hrOnly} />;
 }

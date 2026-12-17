@@ -3,9 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { rpc, supabase, unwrap } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { useAction, useDepartments, useEmployees } from "../lib/data";
+import { useAction, useDepartments, useEmployees, useTabParam } from "../lib/data";
 import { fmtDate } from "../lib/format";
-import { Badge, Button, Card, DataTable, Empty, Input, Modal, PageHeader, Select, Spinner, Tabs, Textarea, useToast } from "../components/ui";
+import { Badge, Button, Card, DataTable, Empty, Input, Modal, PageHeader, Panel, Select, Spinner, Tabs, Textarea, useToast } from "../components/ui";
 
 interface ReviewRow { review_id: string; employee_id: string; year: number; quarter: number; status: string; full_name: string; emp_code: string; kra_count: number; total_weightage: number; score: number | null; rating: string | null }
 interface Item { id?: string; title: string; kpi: string | null; weightage: number | string; target: number | string; actual: number | string | null; proof: string | null; manager_remarks: string | null }
@@ -165,7 +165,7 @@ function StartCycleModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-export default function Kra() {
+function KraStandard() {
   const { me, isManager, isHr } = useAuth();
   const [tab, setTab] = useState<"mine" | "team">(isHr ? "team" : "mine");
   const [cycle, setCycle] = useState(false);
@@ -205,4 +205,70 @@ export default function Kra() {
       {create && <CreateModal onClose={() => setCreate(false)} onCreated={(id) => { setCreate(false); setOpen(id); }} />}
     </div>
   );
+}
+
+const QMONTHS = ["Jan – Mar", "Apr – Jun", "Jul – Sep", "Oct – Dec"];
+
+/** HR: appraisal cycles by quarter (master UI screen 8), plus HR's own reviews. */
+function HrAppraisal() {
+  const { me } = useAuth();
+  const [tab, setTab] = useTabParam<"cycle" | "mine">("cycle");
+  const [start, setStart] = useState(false);
+  const [sel, setSel] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const q = useQuery({
+    queryKey: ["kra", "list"],
+    queryFn: async () => unwrap(await supabase.from("kra_review_scores").select("*").order("year", { ascending: false }).order("quarter", { ascending: false })) as ReviewRow[],
+  });
+  const now = new Date();
+  const curY = now.getFullYear(), curQ = Math.floor(now.getMonth() / 3) + 1;
+  const all = q.data ?? [];
+  const keys = new Set(all.map((r) => `${r.year}-${r.quarter}`));
+  for (let qq = 1; qq <= 4; qq++) keys.add(`${curY}-${qq}`);
+  const cycles = [...keys].map((k) => { const [y, qq] = k.split("-").map(Number); return { y, q: qq, key: k, reviews: all.filter((r) => r.year === y && r.quarter === qq) }; })
+    .sort((a, b) => b.y - a.y || b.q - a.q);
+  const status = (c: (typeof cycles)[number]) => {
+    if (c.reviews.length) return c.reviews.every((r) => r.status === "closed") ? "Completed" : "In Progress";
+    const idx = c.y * 4 + c.q, cur = curY * 4 + curQ;
+    return idx < cur ? "Not started" : idx <= cur + 1 ? "Upcoming" : "Planned";
+  };
+  const tone: Record<string, string> = { "In Progress": "bg-amber-50 text-amber-700", Completed: "bg-green-50 text-green-700", Upcoming: "bg-blue-50 text-blue-700", Planned: "bg-surface text-muted", "Not started": "bg-surface text-muted" };
+  const picked = cycles.find((c) => c.key === sel);
+  const mine = all.filter((r) => r.employee_id === me?.id);
+  const reviewCols = (withEmp: boolean) => [
+    ...(withEmp ? [{ key: "e", header: "Employee", cell: (r: ReviewRow) => <div><b>{r.full_name}</b><div className="text-xs text-muted">{r.emp_code}</div></div> }] : [{ key: "p", header: "Period", cell: (r: ReviewRow) => `Q${r.quarter} ${r.year}` }]),
+    { key: "k", header: "KRAs", cell: (r: ReviewRow) => `${r.kra_count} · ${Number(r.total_weightage)}%` },
+    { key: "s", header: "Stage", cell: (r: ReviewRow) => <Badge value={r.status} label={STEP_LABEL[r.status]} /> },
+    { key: "sc", header: "Score", cell: (r: ReviewRow) => (r.score != null ? <b>{Number(r.score)}</b> : "—") },
+    { key: "r", header: "Rating", cell: (r: ReviewRow) => r.rating ?? "—" },
+  ];
+  return (
+    <div className="space-y-5">
+      <Panel title="Performance & Appraisal" action={<Button onClick={() => setStart(true)}><Plus className="h-4 w-4" /> Start New Cycle</Button>}>
+        <Tabs variant="underline" value={tab} onChange={setTab} tabs={[{ id: "cycle", label: "Appraisal Cycle" }, { id: "mine", label: "My Reviews" }]} />
+        {tab === "cycle" ? (
+          <DataTable rows={cycles} loading={q.isLoading} rowKey={(c) => c.key} onRowClick={(c) => setSel(c.reviews.length ? (sel === c.key ? null : c.key) : null)} columns={[
+            { key: "c", header: "Cycle", cell: (c) => <b className={sel === c.key ? "text-primary" : ""}>Q{c.q} {c.y}</b> },
+            { key: "p", header: "Period", cell: (c) => `${QMONTHS[c.q - 1]} ${c.y}` },
+            { key: "n", header: "Reviews", cell: (c) => c.reviews.length ? `${c.reviews.filter((r) => r.status === "closed").length}/${c.reviews.length} closed` : "—" },
+            { key: "s", header: "Status", cell: (c) => <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-semibold ${tone[status(c)]}`}>{status(c)}</span> },
+          ]} />
+        ) : (
+          <DataTable rows={mine} loading={q.isLoading} rowKey={(r) => r.review_id} onRowClick={(r) => setOpen(r.review_id)} empty={<Empty title="No reviews yet" />} columns={reviewCols(false)} />
+        )}
+      </Panel>
+      {tab === "cycle" && picked && (
+        <Panel title={`Q${picked.q} ${picked.y} reviews`} action={<button className="text-sm font-semibold text-primary hover:underline" onClick={() => setSel(null)}>Close</button>}>
+          <DataTable rows={picked.reviews} rowKey={(r) => r.review_id} onRowClick={(r) => setOpen(r.review_id)} columns={reviewCols(true)} />
+        </Panel>
+      )}
+      {start && <StartCycleModal onClose={() => setStart(false)} />}
+      {open && <ReviewModal id={open} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+export default function Kra() {
+  const { is } = useAuth();
+  return is("hr") && !is("super_admin") ? <HrAppraisal /> : <KraStandard />;
 }

@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { ArrowLeft, Building2, CalendarCog, ChevronRight, GitBranch, ListChecks, Network, ShieldCheck } from "lucide-react";
 import { rpc, supabase, unwrap } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { useAction, useDepartments, useRegions, useSettings } from "../lib/data";
+import { useAction, useDepartments, useRegions, useSettings, useTabParam } from "../lib/data";
+import { useQuery } from "@tanstack/react-query";
+import { RolesTab } from "./EmployeeDetail";
 import { fmtDate, fmtMoney, titleCase } from "../lib/format";
-import { Badge, Button, Card, Checkbox, Input, PageHeader, Spinner, Tabs } from "../components/ui";
+import { Badge, Button, Card, Checkbox, DataTable, Input, Modal, PageHeader, Panel, Spinner, Tabs } from "../components/ui";
 import { CrudTable } from "../components/CrudTable";
 
 type Tab = "company" | "regions" | "departments" | "designations" | "holidays" | "leave" | "kra" | "checklists" | "budgets";
@@ -17,7 +21,31 @@ const GROUPS: { title: string; keys: string[] }[] = [
   { title: "Reimbursement & insurance", keys: ["two_wheeler_rate_per_km", "four_wheeler_rate_per_km", "outstation_da_per_day", "hotel_limit_per_night", "mobile_internet_cap", "claim_window_days", "insurance_renewal_alert_days"] },
 ];
 
-function CompanySettings() {
+/** Holiday calendar (HR edits). Used in Settings and on Policies & Holiday. */
+export function HolidaysTable() {
+  const { isHr } = useAuth();
+  const regions = useRegions();
+  const year = new Date().getFullYear();
+  const regionOpts = (regions.data ?? []).map((r) => ({ value: r.id, label: r.name }));
+  return (
+    <CrudTable table="holidays" order="holiday_date" title="holiday" canEdit={isHr} filter={(q) => q.gte("holiday_date", `${year - 1}-01-01`)}
+          columns={[
+            { key: "d", header: "Date", cell: (r) => fmtDate(r.holiday_date as string, "EEE, dd MMM yyyy") },
+            { key: "n", header: "Holiday", cell: (r) => <b>{String(r.name)}</b> },
+            { key: "r", header: "Region", cell: (r) => regions.data?.find((x) => x.id === r.region_id)?.name ?? "All regions" },
+            { key: "o", header: "Optional", cell: (r) => (r.is_optional ? "Yes" : "—") },
+          ]}
+          fields={[
+            { name: "holiday_date", label: "Date", type: "date", required: true },
+            { name: "name", label: "Name", required: true },
+            { name: "region_id", label: "Region (blank = all)", type: "select", options: regionOpts },
+            { name: "is_optional", label: "Optional holiday", type: "checkbox" },
+            { name: "note", label: "Note" },
+          ]} />
+  );
+}
+
+function CompanySettings({ only }: { only?: string[] } = {}) {
   const { isHr } = useAuth();
   const q = useSettings();
   const [f, setF] = useState<Record<string, any>>({});
@@ -33,7 +61,8 @@ function CompanySettings() {
   if (q.isLoading) return <Spinner />;
   const known = new Set(GROUPS.flatMap((g) => g.keys));
   const extra = Object.keys(q.data ?? {}).filter((k) => !known.has(k) && !["id", "updated_at"].includes(k));
-  const groups = extra.length ? [...GROUPS, { title: "Other", keys: extra }] : GROUPS;
+  const all = extra.length ? [...GROUPS, { title: "Other", keys: extra }] : GROUPS;
+  const groups = only ? all.filter((g) => only.includes(g.title)) : all;
   return (
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
       {groups.map((g) => (
@@ -52,24 +81,23 @@ function CompanySettings() {
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-export default function Settings() {
+function SettingsStandard({ fixed }: { fixed?: Tab } = {}) {
   const { isHr, isPayroll } = useAuth();
-  const [tab, setTab] = useState<Tab>("company");
-  const regions = useRegions();
+  const [picked, setTab] = useState<Tab>("company");
+  const tab = fixed ?? picked;
   const depts = useDepartments();
-  const regionOpts = useMemo(() => (regions.data ?? []).map((r) => ({ value: r.id, label: r.name })), [regions.data]);
   const deptOpts = useMemo(() => (depts.data ?? []).map((d) => ({ value: d.id, label: d.name })), [depts.data]);
   const year = new Date().getFullYear();
   const allocate = useAction((y: number) => rpc("allocate_leave_balances", { _year: y }), { success: "Leave balances allocated (carry-forward applied)" });
 
   return (
     <div>
-      <PageHeader title="Settings" subtitle="HR rules, regions, holidays and master data" />
-      <Tabs value={tab} onChange={setTab} tabs={[
+      {!fixed && <PageHeader title="Settings" subtitle="HR rules, regions, holidays and master data" />}
+      {!fixed && <Tabs value={tab} onChange={setTab} tabs={[
         { id: "company", label: "HR rules" }, { id: "regions", label: "Regions" }, { id: "departments", label: "Departments" }, { id: "designations", label: "Designations" },
         { id: "holidays", label: "Holidays" }, { id: "leave", label: "Leave types" }, { id: "kra", label: "KRA bands" }, { id: "checklists", label: "Checklists" },
         ...(isPayroll ? [{ id: "budgets" as Tab, label: "Budgets" }] : []),
-      ]} />
+      ]} />}
 
       {tab === "company" && <CompanySettings />}
 
@@ -110,22 +138,7 @@ export default function Settings() {
           fields={[{ name: "title", label: "Title", required: true }, { name: "department_id", label: "Department", type: "select", options: deptOpts }]} />
       )}
 
-      {tab === "holidays" && (
-        <CrudTable table="holidays" order="holiday_date" title="holiday" canEdit={isHr} filter={(q) => q.gte("holiday_date", `${year - 1}-01-01`)}
-          columns={[
-            { key: "d", header: "Date", cell: (r) => fmtDate(r.holiday_date as string, "EEE, dd MMM yyyy") },
-            { key: "n", header: "Holiday", cell: (r) => <b>{String(r.name)}</b> },
-            { key: "r", header: "Region", cell: (r) => regions.data?.find((x) => x.id === r.region_id)?.name ?? "All regions" },
-            { key: "o", header: "Optional", cell: (r) => (r.is_optional ? "Yes" : "—") },
-          ]}
-          fields={[
-            { name: "holiday_date", label: "Date", type: "date", required: true },
-            { name: "name", label: "Name", required: true },
-            { name: "region_id", label: "Region (blank = all)", type: "select", options: regionOpts },
-            { name: "is_optional", label: "Optional holiday", type: "checkbox" },
-            { name: "note", label: "Note" },
-          ]} />
-      )}
+      {tab === "holidays" && <HolidaysTable />}
 
       {tab === "leave" && (
         <>
@@ -221,4 +234,140 @@ function parseDays(v: unknown): number[] {
 }
 function toPgArray(v: unknown): number[] {
   return parseDays(v).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+}
+
+/* ---------------- HR settings hub (master UI screen 15) ---------------- */
+const HR_SECTIONS = [
+  { id: "company", label: "Company Profile", icon: Building2 },
+  { id: "departments", label: "Departments & Designations", icon: Network },
+  { id: "rules", label: "Leave & Attendance Rules", icon: CalendarCog },
+  { id: "fields", label: "Employee Fields", icon: ListChecks },
+  { id: "workflows", label: "Approval Workflows", icon: GitBranch },
+  { id: "roles", label: "Role & Permissions", icon: ShieldCheck },
+] as const;
+const MORE = [
+  { id: "regions", label: "Regions & office hours" }, { id: "kra", label: "KRA rating bands" }, { id: "checklists", label: "Joining & exit checklists" },
+  { id: "payroll-rules", label: "Salary, statutory & reimbursement rules" },
+] as const;
+const MORE_LINKS = [
+  { to: "/compensation", label: "Salary & bonus requests" }, { to: "/announcements", label: "Announcements" }, { to: "/assets", label: "Assets" },
+  { to: "/insurance", label: "Insurance" }, { to: "/compliance", label: "Compliance calendar" }, { to: "/disciplinary", label: "Disciplinary records" },
+];
+
+function EmployeeFields() {
+  const groups: [string, [string, boolean][]][] = [
+    ["Basic information", [["Full name", true], ["Employee ID", true], ["Email (login)", true], ["Mobile number", true], ["Date of birth", false], ["Gender", false], ["Photo", false]]],
+    ["Employment details", [["Date of joining", true], ["Employment type", true], ["Region", true], ["Department", false], ["Designation", false], ["Reporting manager", false], ["Work location", false], ["Probation end", false]]],
+    ["Personal & bank (employee fills in)", [["PAN", false], ["Aadhaar (masked)", false], ["Bank account & IFSC", false], ["UAN / ESIC number", false], ["Emergency contact", false], ["Address", false]]],
+  ];
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted">Fields captured for every employee. Required fields must be filled to add an employee.</p>
+      {groups.map(([title, fields]) => (
+        <div key={title} className="rounded-lg border border-line p-4">
+          <h3 className="mb-2 font-bold text-ink">{title}</h3>
+          <ul className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+            {fields.map(([f, req]) => <li key={f} className="flex justify-between border-b border-line py-1.5"><span>{f}</span>{req ? <Badge value="rejected" label="Required" /> : <span className="text-xs text-muted">Optional</span>}</li>)}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ApprovalWorkflows() {
+  const rows: [string, string, string][] = [
+    ["Leave", "Employee applies", "Reporting manager or HR approves"],
+    ["Attendance correction", "Employee requests", "Reporting manager or HR approves"],
+    ["Comp off", "Employee requests", "Reporting manager or HR approves"],
+    ["Reimbursement", "Employee claims", "Manager approves → Accounts pays with payroll"],
+    ["Onboarding", "HR adds the employee", "Joining checklist (HR, IT/Admin, Accounts, Manager) → HR confirms after probation"],
+    ["Appraisal (KRA)", "HR starts the cycle", "Manager sets KRAs → self review → manager review → HR review → Director approves"],
+    ["Salary revision / bonus", "HR, Accounts or manager requests", "Director approves"],
+    ["Payroll", "HR sends inputs", "Accounts generates → Director approves → Accounts records payment"],
+    ["Policy", "HR drafts", "Director approves and publishes"],
+    ["Exit & FnF", "HR initiates", "Exit checklist → FnF calculated → approved → paid"],
+  ];
+  return (
+    <div>
+      <p className="mb-3 text-sm text-muted">Who approves what. Nobody can approve their own request.</p>
+      <DataTable rows={rows} rowKey={(r) => r[0]} columns={[
+        { key: "w", header: "Request", cell: (r) => <b>{r[0]}</b> },
+        { key: "s", header: "Starts with", cell: (r) => r[1] },
+        { key: "a", header: "Approval flow", cell: (r) => r[2] },
+      ]} />
+    </div>
+  );
+}
+
+function RolesPermissions() {
+  const [who, setWho] = useState<{ name: string; user_id: string | null } | null>(null);
+  const [search, setSearch] = useState("");
+  const emps = useQuery({ queryKey: ["employees", "roles-list"], queryFn: async () => unwrap(await supabase.from("employees").select("id, full_name, emp_code, user_id, status").in("status", ["active", "on_notice"]).order("full_name")) as any[] });
+  const roles = useQuery({ queryKey: ["roles", "all"], queryFn: async () => unwrap(await supabase.from("user_roles").select("user_id, role")) as { user_id: string; role: string }[] });
+  const of = (uid: string | null) => (roles.data ?? []).filter((r) => r.user_id === uid && r.role !== "employee").map((r) => r.role);
+  const t = search.trim().toLowerCase();
+  const rows = (emps.data ?? []).filter((e) => !t || `${e.full_name} ${e.emp_code}`.toLowerCase().includes(t));
+  const matrix: [string, string][] = [
+    ["Director (super admin)", "Everything; final approvals for payroll, salary, KRA and policies; audit log"],
+    ["HR", "Employees, onboarding, attendance, leave, appraisal cycles, exits, documents, policies, recruitment, payroll inputs"],
+    ["Accounts", "Payroll runs, payments, reimbursements, statutory"],
+    ["Manager", "Their team's leave, attendance, KRAs and claims"],
+    ["Employee", "Own attendance, leave, payslips, claims, KRAs and profile"],
+  ];
+  return (
+    <div className="space-y-5">
+      <div className="rounded-lg border border-line p-4">
+        <h3 className="mb-2 font-bold text-ink">What each role can do</h3>
+        <dl className="space-y-1.5 text-sm">{matrix.map(([r, d]) => <div key={r} className="grid gap-2 sm:grid-cols-[200px_1fr]"><dt className="font-semibold">{r}</dt><dd className="text-muted">{d}</dd></div>)}</dl>
+      </div>
+      <div className="max-w-sm"><Input label="Search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Employee name or code" /></div>
+      <DataTable rows={rows} loading={emps.isLoading} rowKey={(r) => r.id} onRowClick={(r) => setWho({ name: r.full_name, user_id: r.user_id })} columns={[
+        { key: "e", header: "Employee", cell: (r) => <div><b>{r.full_name}</b><div className="text-xs text-muted">{r.emp_code}</div></div> },
+        { key: "r", header: "Roles", cell: (r) => !r.user_id ? <span className="text-xs text-muted">No login yet</span> : of(r.user_id).length ? <span className="flex flex-wrap gap-1">{of(r.user_id).map((x) => <Badge key={x} value="issued" label={x === "super_admin" ? "Director" : titleCase(x)} />)}</span> : <span className="text-muted">Employee</span> },
+        { key: "a", header: "", className: "text-right", cell: () => <span className="text-sm font-semibold text-primary">Change</span> },
+      ]} />
+      {who && <Modal open title={`Roles · ${who.name}`} onClose={() => setWho(null)}><RolesTab userId={who.user_id} /></Modal>}
+    </div>
+  );
+}
+
+function HrSettings() {
+  const [section, setSection] = useTabParam<string>("", "section");
+  const cur = [...HR_SECTIONS, ...MORE].find((x) => x.id === section);
+  if (!cur) return (
+    <Panel title="Settings">
+      <ul className="divide-y divide-line">
+        {HR_SECTIONS.map(({ id, label, icon: Icon }) => (
+          <li key={id}><button onClick={() => setSection(id)} className="flex min-h-14 w-full items-center gap-3 px-1 text-left hover:bg-surface/50">
+            <span className="flex h-9 w-9 items-center justify-center rounded-md bg-surface text-primary" aria-hidden><Icon className="h-5 w-5" /></span>
+            <span className="flex-1 font-semibold text-ink">{label}</span><ChevronRight className="h-4 w-4 text-muted" aria-hidden />
+          </button></li>
+        ))}
+      </ul>
+      <h3 className="mb-1 mt-6 text-xs font-semibold uppercase tracking-widest text-muted">More</h3>
+      <ul className="grid gap-x-6 sm:grid-cols-2">
+        {MORE.map((m) => <li key={m.id}><button onClick={() => setSection(m.id)} className="flex min-h-11 w-full items-center justify-between text-left text-sm text-ink hover:text-primary">{m.label}<ChevronRight className="h-4 w-4 text-muted" aria-hidden /></button></li>)}
+        {MORE_LINKS.map((m) => <li key={m.to}><Link to={m.to} className="flex min-h-11 items-center justify-between text-sm text-ink hover:text-primary">{m.label}<ChevronRight className="h-4 w-4 text-muted" aria-hidden /></Link></li>)}
+      </ul>
+    </Panel>
+  );
+  const body: Record<string, ReactNode> = {
+    company: <CompanySettings only={["Company"]} />,
+    departments: <div className="space-y-6"><div><h3 className="mb-2 font-bold text-ink">Departments</h3><SettingsStandard fixed="departments" /></div><div><h3 className="mb-2 font-bold text-ink">Designations</h3><SettingsStandard fixed="designations" /></div></div>,
+    rules: <div className="space-y-6"><CompanySettings only={["Attendance", "Employment"]} /><div><h3 className="mb-2 font-bold text-ink">Leave types</h3><SettingsStandard fixed="leave" /></div></div>,
+    fields: <EmployeeFields />, workflows: <ApprovalWorkflows />, roles: <RolesPermissions />,
+    regions: <SettingsStandard fixed="regions" />, kra: <div className="space-y-6"><SettingsStandard fixed="kra" /><CompanySettings only={["KRA"]} /></div>,
+    checklists: <SettingsStandard fixed="checklists" />, "payroll-rules": <CompanySettings only={["Salary & statutory", "Reimbursement & insurance"]} />,
+  };
+  return (
+    <Panel title={cur.label} action={<button onClick={() => setSection("")} className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary hover:underline"><ArrowLeft className="h-4 w-4" /> All settings</button>}>
+      {body[cur.id]}
+    </Panel>
+  );
+}
+
+export default function Settings() {
+  const { is } = useAuth();
+  return is("hr") && !is("super_admin") ? <HrSettings /> : <SettingsStandard />;
 }

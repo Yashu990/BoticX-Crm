@@ -210,6 +210,9 @@ await fails(U.hr, "select generate_payroll(12,2026)", [], /Permission denied/, "
 const pin = (await one(U.hr, "select payroll_inputs(12,2026) p")).p;
 const pinE1 = pin.rows.find(x => x.employee_id === eEmp1.id);
 ok(pinE1 && Number(pinE1.lop_estimate) === 3 && pinE1.has_salary && Number(pinE1.earnings) === 5000, "HR payroll inputs: LOP 3, salary present, approved bonus listed", pinE1 && { lop: pinE1.lop_estimate, earn: pinE1.earnings });
+ok(pin.rows.some((r) => Number(r.monthly_gross) > 0) && typeof pin.pending_compensation === "number", "payroll inputs carry monthly gross", pin.rows[0]?.monthly_gross);
+{ const [d] = await as(U.hr, "insert into company_documents(title, category, file_path) values ('Leave policy PDF','policies','company/x.pdf') returning id");
+  ok(!!d.id && (await as(U.emp1, "select id from company_documents")).length === 0, "HR files company documents; employees cannot list them"); }
 const sent = await one(U.hr, "select * from submit_payroll_inputs(12,2026,'All leave approved')");
 ok(sent.summary.employees >= 7 && Number(sent.summary.lop_days) >= 3, "HR sends payroll inputs to Accounts", sent.summary);
 ok((await as(U.acct, "select * from payroll_input_submissions where month=12 and year=2026")).length === 1, "Accounts sees the submitted inputs");
@@ -328,11 +331,12 @@ const newSs = await one(null, "select annual_gross::float g, tds_monthly::float 
 ok(newSs?.g === 720000 && newSs.t === 500, "approved revision creates the new salary (TDS carried over)", newSs);
 const ar = (await one(U.acct, "select attendance_report('2026-12-01','2026-12-31') r")).r;
 const arE1 = ar.find(x => x.employee_id === eEmp1.id);
-ok(ar.length >= 7 && arE1.late_marks === 3 && Number(arE1.unpaid_leave) === 2, "attendance & leave report", arE1);
+const liveLate = (await sys("select count(*)::int n from attendance where employee_id=$1 and attendance_date=local_today() and is_late", [eEmp1.id]))[0].n; // today's real check-in is late after 10:15
+ok(ar.length >= 7 && arE1.late_marks === 3 + liveLate && Number(arE1.unpaid_leave) === 2, "attendance & leave report", arE1);
 await fails(U.mgr, "select attendance_report('2026-12-01','2026-12-31')", [], /Permission denied/, "manager cannot run the company-wide report");
 const aud = await as(U.admin, "select actor_name, table_name, action from audit_log_view where table_name in ('compensation_requests','leave_requests') order by id");
 ok(aud.length > 0 && aud.some(a => a.actor_name?.startsWith("Admin")), "audit log shows approvals with the person's name", aud.slice(-2));
-ok((await as(U.hr, "select * from audit_log_view")).length === 0, "only the Director reads the audit log");
+ok((await as(U.mgr, "select * from audit_log_view")).length === 0 && (await as(U.emp1, "select * from audit_log_view")).length === 0, "managers and employees cannot read the audit log");
 await fails(U.hr, "select set_login_active($1,false)", [eEmp2.id], /Permission denied/, "HR cannot deactivate logins");
 await fails(U.admin, "select set_login_active($1,false)", [eAdmin.id], /your own login/, "Director cannot lock themselves out");
 await as(U.admin, "select set_login_active($1,false)", [eHr.id]);
@@ -368,6 +372,15 @@ ok(act.disciplinary_open === 1 && typeof act.onboarding_tasks === "number", "HR 
   ok(oldHands === notOb, "Long-confirmed staff are not counted as onboarding", { oldHands, notOb });
 }
 await fails(U.acct, "select hr_actions()", [], /Permission denied/, "Accounts cannot open HR actions");
+{
+  const [job] = await as(U.hr, "insert into job_openings(title, positions) values ('Backend Developer', 2) returning id");
+  for (const [n, st] of [["A", "applied"], ["B", "shortlisted"], ["C", "interview"], ["D", "offer"], ["E", "rejected"]])
+    await as(U.hr, "insert into candidates(job_id, full_name, stage) values ($1,$2,$3)", [job.id, n, st]);
+  const r = (await one(U.hr, "select hr_actions() a")).a.recruitment;
+  ok(r.open_positions === 2 && r.applications === 5 && r.shortlisted === 3 && r.interview === 2 && r.offer === 1, "Recruitment pipeline counts", r);
+  ok((await as(U.mgr, "select id from candidates")).length === 0, "Managers cannot see candidates");
+  ok((await as(U.hr, "select id from audit_logs where table_name='candidates'")).length >= 5, "HR reads the audit log");
+}
 await as(U.hr, "insert into attendance(employee_id, attendance_date, status, source) values ($1,'2026-12-14','absent','manual') on conflict (employee_id, attendance_date) do update set status='absent', source='manual'", [eEmp2.id]);
 ok((await sys("select count(*)::int n from audit_logs where table_name='attendance'"))[0].n >= 1, "HR's manual attendance edit is audited");
 

@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { rpc, supabase, unwrap } from "../lib/supabase";
-import { useAction, useEmployees, empName } from "../lib/data";
+import { useAction, useEmployees, useTabParam, empName } from "../lib/data";
 import { fmtDate, fmtMoney, titleCase, todayISO } from "../lib/format";
-import { Badge, Button, Card, Checkbox, DataTable, Empty, Input, Modal, PageHeader, Select, Textarea } from "../components/ui";
+import { Badge, Button, Card, Checkbox, DataTable, Empty, Input, Modal, Panel, Select, Tabs, Textarea } from "../components/ui";
 import { ChecklistPanel } from "../components/EmployeePanels";
 
 const SEPARATION = ["resignation", "termination", "end_of_contract", "absconding"];
@@ -92,24 +92,34 @@ function ExitDetail({ id, onClose }: { id: string; onClose: () => void }) {
 
 export default function Exits() {
   const emps = useEmployees(true);
+  const [tab, setTab] = useTabParam<"resignation" | "clearance" | "completed">("resignation");
   const [open, setOpen] = useState<string | null>(null);
   const [init, setInit] = useState(false);
-  const q = useQuery({ queryKey: ["exits", "list"], queryFn: async () => unwrap(await supabase.from("employee_exits").select("*").order("resignation_date", { ascending: false })) as any[] });
+  const q = useQuery({ queryKey: ["exits", "list"], queryFn: async () => unwrap(await supabase.from("employee_exits").select("*").order("last_working_day", { ascending: false })) as any[] });
+  const today = todayISO();
+  const all = q.data ?? [];
+  const groups = {
+    resignation: all.filter((r) => r.fnf_status !== "paid" && r.last_working_day > today),
+    clearance: all.filter((r) => r.fnf_status !== "paid" && r.last_working_day <= today),
+    completed: all.filter((r) => r.fnf_status === "paid"),
+  };
+  const status = (r: any) => r.fnf_status === "paid" ? <Badge value="approved" label="Completed" />
+    : tab === "clearance" ? <Badge value={r.fnf_status === "approved" ? "approved" : "pending"} label={r.fnf_status === "approved" ? "FnF approved" : r.fnf_status === "calculated" ? "FnF calculated" : "In Progress"} />
+    : <Badge value={r.resignation_accepted ? "issued" : "pending"} label={r.resignation_accepted ? "Serving notice" : "To accept"} />;
   return (
-    <div>
-      <PageHeader title="Exit & Full-and-Final" subtitle="Notice period, clearances, EL encashment and FnF settlement within 30 days"
-        actions={<Button onClick={() => setInit(true)}><Plus className="h-4 w-4" /> Initiate exit</Button>} />
-      <DataTable rows={q.data} loading={q.isLoading} rowKey={(r) => r.id} onRowClick={(r) => setOpen(r.id)} empty={<Empty title="No exits" />} columns={[
+    <Panel title="Exit Management" action={<Button onClick={() => setInit(true)}><Plus className="h-4 w-4" /> Initiate Exit</Button>}>
+      <Tabs variant="underline" value={tab} onChange={setTab} tabs={[
+        { id: "resignation", label: `Resignation (${groups.resignation.length})` }, { id: "clearance", label: `Clearance (${groups.clearance.length})` }, { id: "completed", label: `Completed (${groups.completed.length})` },
+      ]} />
+      <DataTable rows={groups[tab]} loading={q.isLoading} rowKey={(r) => r.id} onRowClick={(r) => setOpen(r.id)} empty={<Empty title="Nothing here" />} columns={[
         { key: "e", header: "Employee", cell: (r) => <b>{empName(emps.data, r.employee_id)}</b> },
-        { key: "t", header: "Type", cell: (r) => titleCase(r.separation_type) },
-        { key: "d", header: "Resigned", cell: (r) => fmtDate(r.resignation_date) },
-        { key: "l", header: "Last day", cell: (r) => fmtDate(r.last_working_day) },
-        { key: "s", header: "Shortfall", cell: (r) => r.notice_shortfall_days ? <span className={r.shortfall_waived ? "text-subtle line-through" : "text-amber-700"}>{r.notice_shortfall_days} days</span> : "—" },
-        { key: "n", header: "Net FnF", cell: (r) => r.fnf_status === "pending" ? "—" : <b>{fmtMoney(r.net_fnf)}</b> },
-        { key: "f", header: "FnF", cell: (r) => <Badge value={r.fnf_status} /> },
+        { key: "r", header: "Reason", cell: (r) => <span className="line-clamp-1 max-w-xs">{r.reason || titleCase(r.separation_type)}</span> },
+        { key: "l", header: "Last Working", cell: (r) => fmtDate(r.last_working_day) },
+        { key: "f", header: "Net FnF", cell: (r) => r.fnf_status === "pending" ? "—" : fmtMoney(r.net_fnf) },
+        { key: "s", header: "Status", cell: status },
       ]} />
       {open && <ExitDetail id={open} onClose={() => setOpen(null)} />}
       {init && <InitiateExitModal onClose={() => setInit(false)} />}
-    </div>
+    </Panel>
   );
 }

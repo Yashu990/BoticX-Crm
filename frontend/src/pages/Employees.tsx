@@ -1,13 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Mail, Plus, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Mail, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { callFunction, supabase, unwrap } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import { useAction, useDepartments, useDesignations, useEmployees, useRegions } from "../lib/data";
 import { fmtDate, titleCase, todayISO } from "../lib/format";
-import { Avatar, Badge, Button, DataTable, Input, Modal, PageHeader, Select } from "../components/ui";
-import { downloadCsv } from "./Reports";
+import { Avatar, Badge, Button, DataTable, Input, Select } from "../components/ui";
 
 export const EMPLOYMENT_TYPES = ["full_time", "part_time", "intern", "consultant"];
 
@@ -65,14 +64,7 @@ export async function inviteEmployees(ids: string[]) {
   return `${ok} invite(s) sent${failed.length ? `. Skipped: ${failed.join("; ")}` : ""}`;
 }
 
-function exportEmployees(rows: any[], depts?: { id: string; name: string }[], regions?: { id: string; code: string }[], all?: { id: string; full_name: string; reporting_manager_id: string | null }[]) {
-  const name = (list: { id: string; name: string }[] | undefined, id: string | null) => list?.find((x) => x.id === id)?.name ?? "";
-  const mgr = (id: string) => { const m = all?.find((x) => x.id === id)?.reporting_manager_id; return all?.find((x) => x.id === m)?.full_name ?? ""; };
-  downloadCsv(`employees-${todayISO()}.csv`,
-    ["Emp code", "Name", "Email", "Phone", "Department", "Designation", "Region", "Reporting manager", "Employment type", "Status", "Date of joining", "Confirmed on"],
-    rows.map((e) => [e.emp_code, e.full_name, e.email, e.phone, name(depts, e.department_id), e.designations?.title, regions?.find((r) => r.id === e.region_id)?.code,
-      mgr(e.id), titleCase(e.employment_type), titleCase(e.status), e.date_of_joining, e.confirmation_date]));
-}
+const PAGE = 10;
 
 export default function Employees() {
   const { isHr } = useAuth();
@@ -82,49 +74,71 @@ export default function Employees() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("current");
   const [region, setRegion] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [dept, setDept] = useState("");
+  const [filters, setFilters] = useState(false);
+  const [page, setPage] = useState(1);
 
   const q = useQuery({
     queryKey: ["employees", "list"],
-    queryFn: async () => unwrap(await supabase.from("employees").select("id, emp_code, full_name, email, phone, status, region_id, department_id, date_of_joining, confirmation_date, employment_type, user_id, avatar_url, designations(title)").order("emp_code")) as any[],
+    queryFn: async () => unwrap(await supabase.from("employees").select("id, emp_code, full_name, email, phone, status, region_id, department_id, date_of_joining, user_id, avatar_url, designations(title)").order("emp_code")) as any[],
   });
-  const rows = useMemo(() => (q.data ?? []).filter((e) =>
-    (status === "all" || (status === "current" ? ["active", "on_notice"].includes(e.status) : e.status === status)) &&
-    (!region || e.region_id === region) &&
-    (!search || `${e.full_name} ${e.emp_code} ${e.email}`.toLowerCase().includes(search.toLowerCase()))), [q.data, status, region, search]);
+  const rows = useMemo(() => {
+    const t = search.trim().toLowerCase();
+    return (q.data ?? []).filter((e) =>
+      (status === "all" || (status === "current" ? ["active", "on_notice"].includes(e.status) : e.status === status)) &&
+      (!region || e.region_id === region) && (!dept || e.department_id === dept) &&
+      (!t || `${e.full_name} ${e.emp_code} ${e.email} ${e.designations?.title ?? ""}`.toLowerCase().includes(t)));
+  }, [q.data, status, region, dept, search]);
+  useEffect(() => setPage(1), [search, status, region, dept]);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+  const shown = rows.slice((page - 1) * PAGE, page * PAGE);
   const noLogin = rows.filter((e) => !e.user_id && ["active", "on_notice"].includes(e.status));
   const invite = useAction((ids: string[]) => inviteEmployees(ids), { success: (m) => m, invalidate: [["employees"]] });
-  const all = useEmployees();
+  const deptName = (id: string | null) => depts.data?.find((d) => d.id === id)?.name ?? "—";
+  const pageList = Array.from({ length: pages }, (_, i) => i + 1).filter((n) => n === 1 || n === pages || Math.abs(n - page) <= 1);
 
   return (
-    <div>
-      <PageHeader title="Employees" subtitle={`${(q.data ?? []).filter((e) => ["active", "on_notice"].includes(e.status)).length} current employees`}
-        actions={<>
-          <Button variant="secondary" disabled={!rows.length} onClick={() => exportEmployees(rows, depts.data, regions.data, all.data)}><Download className="h-4 w-4" /> Export CSV</Button>
-          {isHr && <>
-          {noLogin.length > 0 && <Button variant="secondary" loading={invite.isPending} onClick={() => confirm(`Send login invites to ${noLogin.length} employee(s)?`) && invite.mutate(noLogin.map((e) => e.id))}><Mail className="h-4 w-4" /> Invite {noLogin.length} without login</Button>}
-          <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Add employee</Button>
-        </>}</>} />
-      <div className="mb-4 grid gap-3 md:grid-cols-4">
-        <div className="relative md:col-span-2">
-          <Search className="pointer-events-none absolute left-3 top-[38px] h-4 w-4 text-subtle" />
-          <Input label="Search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, code or email" className="[&_input]:pl-9" />
+    <div className="rounded-lg bg-white p-5 shadow-card">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <h1 className="mr-auto text-2xl font-bold text-ink">Employees</h1>
+        <div className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
+          <input aria-label="Search employees" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, emp ID, designation…"
+            className="h-11 w-full rounded-lg border border-line-strong pl-9 pr-3 text-sm outline-none focus:border-primary" />
         </div>
-        <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)} options={[{ value: "current", label: "Current" }, { value: "all", label: "All" }, { value: "on_notice", label: "On notice" }, { value: "exited", label: "Exited" }]} />
-        <Select label="Region" placeholder="All regions" value={region} onChange={(e) => setRegion(e.target.value)} options={(regions.data ?? []).map((r) => ({ value: r.id, label: r.name }))} />
+        <button aria-label="Filters" aria-expanded={filters} onClick={() => setFilters(!filters)} className={`flex h-11 w-11 items-center justify-center rounded-lg border ${filters ? "border-primary text-primary" : "border-line-strong text-muted"}`}><SlidersHorizontal className="h-4 w-4" /></button>
+        {isHr && noLogin.length > 0 && <Button variant="secondary" loading={invite.isPending} onClick={() => confirm(`Send login invites to ${noLogin.length} employee(s)?`) && invite.mutate(noLogin.map((e) => e.id))}><Mail className="h-4 w-4" /> Invite {noLogin.length}</Button>}
+        {isHr && <Button onClick={() => nav("/employees/new")}><Plus className="h-4 w-4" /> Add Employee</Button>}
       </div>
-      <DataTable rows={rows} loading={q.isLoading} rowKey={(r) => r.id} onRowClick={(r) => nav(`/employees/${r.id}`)} columns={[
-        { key: "n", header: "Employee", cell: (r) => <div className="flex items-center gap-3"><Avatar name={r.full_name} url={r.avatar_url} /><div><b>{r.full_name}</b><div className="text-xs text-subtle">{r.emp_code} · {r.email}</div></div></div> },
-        { key: "d", header: "Role", cell: (r) => <div>{r.designations?.title ?? "—"}<div className="text-xs text-subtle">{depts.data?.find((d) => d.id === r.department_id)?.name}</div></div> },
-        { key: "r", header: "Region", cell: (r) => regions.data?.find((x) => x.id === r.region_id)?.code },
-        { key: "j", header: "Joined", cell: (r) => fmtDate(r.date_of_joining) },
-        { key: "c", header: "Confirmation", cell: (r) => r.confirmation_date ? fmtDate(r.confirmation_date) : ["full_time", "part_time"].includes(r.employment_type) ? <Badge value="pending" label="Probation" /> : titleCase(r.employment_type) },
+      {filters && (
+        <div className="mb-4 grid gap-3 rounded-lg bg-surface/60 p-3 md:grid-cols-3">
+          <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)} options={[{ value: "current", label: "Current" }, { value: "active", label: "Active" }, { value: "on_notice", label: "On notice" }, { value: "exited", label: "Exited" }, { value: "all", label: "All" }]} />
+          <Select label="Department" value={dept} onChange={(e) => setDept(e.target.value)} options={[{ value: "", label: "All departments" }, ...(depts.data ?? []).map((d) => ({ value: d.id, label: d.name }))]} />
+          <Select label="Region" value={region} onChange={(e) => setRegion(e.target.value)} options={[{ value: "", label: "All regions" }, ...(regions.data ?? []).map((r) => ({ value: r.id, label: r.name }))]} />
+        </div>
+      )}
+      <DataTable rows={shown} loading={q.isLoading} rowKey={(r) => r.id} onRowClick={(r) => nav(`/employees/${r.id}`)} columns={[
+        { key: "n", header: "#", cell: (r) => (page - 1) * PAGE + shown.indexOf(r) + 1 },
+        { key: "e", header: "Employee", cell: (r) => <div className="flex items-center gap-2"><Avatar name={r.full_name} url={r.avatar_url} size={32} /><b>{r.full_name}</b></div> },
+        { key: "c", header: "Emp ID", cell: (r) => r.emp_code },
+        { key: "d", header: "Department", cell: (r) => deptName(r.department_id) },
+        { key: "g", header: "Designation", cell: (r) => r.designations?.title ?? "—" },
+        { key: "j", header: "Joining Date", cell: (r) => fmtDate(r.date_of_joining) },
         { key: "s", header: "Status", cell: (r) => <Badge value={r.status} /> },
-        { key: "l", header: "Login", cell: (r) => r.user_id ? <Badge value="active" label="Linked" /> : <Badge value="draft" label="No login" /> },
       ]} />
-      <Modal open={adding} onClose={() => setAdding(false)} title="Add employee" wide>
-        {adding && !all.isLoading && <EmployeeForm onCancel={() => setAdding(false)} onSaved={(id) => { setAdding(false); nav(`/employees/${id}`); }} />}
-      </Modal>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
+        <span>Showing {rows.length ? (page - 1) * PAGE + 1 : 0}–{Math.min(page * PAGE, rows.length)} of {rows.length}</span>
+        <div className="flex items-center gap-1">
+          <button aria-label="Previous page" disabled={page === 1} onClick={() => setPage(page - 1)} className="flex h-9 w-9 items-center justify-center rounded-md border border-line-strong disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button>
+          {pageList.map((n, i) => (
+            <span key={n} className="flex items-center">
+              {i > 0 && n - pageList[i - 1] > 1 && <span className="px-1">…</span>}
+              <button aria-current={n === page} onClick={() => setPage(n)} className={`h-9 min-w-9 rounded-md px-2 font-semibold ${n === page ? "bg-primary text-white" : "text-ink hover:bg-surface"}`}>{n}</button>
+            </span>
+          ))}
+          <button aria-label="Next page" disabled={page === pages} onClick={() => setPage(page + 1)} className="flex h-9 w-9 items-center justify-center rounded-md border border-line-strong disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button>
+        </div>
+      </div>
     </div>
   );
 }

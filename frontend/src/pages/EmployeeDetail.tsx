@@ -8,7 +8,7 @@ import { useAction, useDepartments, useEmployees, useRegions, empName } from "..
 import { fmtDate, fmtMoney, titleCase, todayISO } from "../lib/format";
 import { Avatar, Badge, Button, Card, Checkbox, DataTable, Empty, Input, Modal, PageHeader, Spinner, Tabs } from "../components/ui";
 import { ChecklistPanel, DocumentsPanel } from "../components/EmployeePanels";
-import { EmployeeForm, inviteEmployees } from "./Employees";
+import { inviteEmployees } from "./Employees";
 import { InitiateExitModal } from "./Exits";
 import { IssueLetterModal } from "./Letters";
 import { RequestCompensationModal } from "./Compensation";
@@ -149,8 +149,8 @@ function LeaveTab({ id }: { id: string }) {
   );
 }
 
-const ALL_ROLES: Role[] = ["super_admin", "hr", "manager", "accounts", "employee"];
-function RolesTab({ userId }: { userId: string | null }) {
+export const ALL_ROLES: Role[] = ["super_admin", "hr", "manager", "accounts", "employee"];
+export function RolesTab({ userId }: { userId: string | null }) {
   const { is } = useAuth();
   const key = ["roles", userId];
   const q = useQuery({ queryKey: key, enabled: !!userId, queryFn: async () => (unwrap(await supabase.from("user_roles").select("role").eq("user_id", userId!)) as { role: Role }[]).map((r) => r.role) });
@@ -213,7 +213,6 @@ export default function EmployeeDetail() {
   const { isHr, isPayroll, is, me } = useAuth();
   const director = is("super_admin");
   const [tab, setTab] = useState<Tab>("overview");
-  const [editing, setEditing] = useState(false);
   const [exit, setExit] = useState(false);
   const regions = useRegions();
   const depts = useDepartments();
@@ -248,7 +247,7 @@ export default function EmployeeDetail() {
           {!e.user_id && <Button variant="secondary" loading={invite.isPending} onClick={() => invite.mutate(undefined)}><Mail className="h-4 w-4" /> Send login invite</Button>}
           {probation.data && <Button variant="secondary" loading={confirmEmp.isPending} onClick={() => confirm(`Confirm ${e.full_name} today?`) && confirmEmp.mutate(undefined)}>Confirm employee</Button>}
           {e.status === "active" && <Button variant="ghost" onClick={() => setExit(true)}>Initiate exit</Button>}
-          <Button onClick={() => setEditing(true)}>Edit</Button>
+          <Link to={`/employees/${id}/edit`}><Button>Edit</Button></Link>
         </>} />
       <Tabs value={tab} onChange={setTab} tabs={tabs} />
 
@@ -276,10 +275,6 @@ export default function EmployeeDetail() {
       {tab === "checklists" && <div className="grid gap-5 lg:grid-cols-2"><ChecklistPanel employeeId={id} kind="joining" /><ChecklistPanel employeeId={id} kind="exit" /></div>}
       {tab === "letters" && <LettersTab id={id} />}
       {tab === "disciplinary" && <DisciplinaryList employeeId={id} />}
-
-      <Modal open={editing} onClose={() => setEditing(false)} title="Edit employee" wide>
-        {editing && <EmployeeForm initial={e} onCancel={() => setEditing(false)} onSaved={() => setEditing(false)} />}
-      </Modal>
       {exit && <InitiateExitModal employeeId={id} onClose={() => setExit(false)} />}
     </div>
   );

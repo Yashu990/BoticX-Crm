@@ -4,9 +4,9 @@ import { LogIn, LogOut, Home } from "lucide-react";
 import { endOfMonth, format, startOfMonth } from "date-fns";
 import { rpc, supabase, unwrap } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { useAction, useEmployees, empName } from "../lib/data";
+import { useAction, useEmployees, useTabParam, empName } from "../lib/data";
 import { fmtDate, fmtTime, minutesToHours, todayISO } from "../lib/format";
-import { Badge, Button, Card, Checkbox, DataTable, Input, Modal, PageHeader, Select, Tabs, Textarea } from "../components/ui";
+import { Avatar, Badge, Button, Card, Checkbox, DataTable, Input, Modal, PageHeader, Panel, Select, Tabs, Textarea } from "../components/ui";
 
 interface Att {
   id: string; employee_id: string; attendance_date: string; check_in: string | null; check_out: string | null;
@@ -111,9 +111,12 @@ function EditAttendanceModal({ employee, date, row, onClose }: { employee: { id:
 
 function CompanyAttendance() {
   const [date, setDate] = useState(todayISO());
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState<"all" | "present" | "absent" | "leave" | "half">("all");
   const [edit, setEdit] = useState<{ employee: { id: string; full_name: string }; row?: Att } | null>(null);
-  const emps = useEmployees();
+  const emps = useQuery({
+    queryKey: ["employees", "attendance-list"],
+    queryFn: async () => unwrap(await supabase.from("employees").select("id, emp_code, full_name, avatar_url, date_of_joining").in("status", ["active", "on_notice"]).order("full_name")) as { id: string; emp_code: string; full_name: string; avatar_url: string | null; date_of_joining: string }[],
+  });
   const q = useQuery({
     queryKey: ["attendance", "company", date],
     queryFn: async () => unwrap(await supabase.from("attendance").select("*").eq("attendance_date", date)) as Att[],
@@ -124,36 +127,43 @@ function CompanyAttendance() {
   });
   const byEmp = new Map((q.data ?? []).map((r) => [r.employee_id, r]));
   const onLeave = new Set((leave.data ?? []).map((l) => l.employee_id));
-  const all = (emps.data ?? []).map((e) => ({ e, r: byEmp.get(e.id), leave: onLeave.has(e.id) }));
-  const rows = all.filter(({ r, leave: lv }) => filter === "all" || (filter === "missing" ? !r && !lv : filter === "late" ? r?.is_late : filter === "leave" ? lv : !!r));
-  const count = (f: string) => all.filter(({ r, leave: lv }) => (f === "missing" ? !r && !lv : f === "late" ? r?.is_late : f === "leave" ? lv : !!r)).length;
+  const all = (emps.data ?? []).filter((e) => e.date_of_joining <= date).map((e) => {
+    const r = byEmp.get(e.id);
+    const kind = r ? (r.status === "half_day" ? "half" : r.status === "on_leave" ? "leave" : r.status === "absent" ? "absent" : "present") : onLeave.has(e.id) ? "leave" : "absent";
+    return { e, r, kind };
+  });
+  const n = (k: string) => all.filter((x) => x.kind === k).length;
+  const rows = filter === "all" ? all : all.filter((x) => x.kind === filter);
+  const tiles = [
+    { k: "present" as const, label: "Present", cls: "bg-[#eefaf2] text-green-700" }, { k: "absent" as const, label: "Absent", cls: "bg-[#fff0f2] text-red-600" },
+    { k: "leave" as const, label: "On Leave", cls: "bg-[#fff6e9] text-[#c26d00]" }, { k: "half" as const, label: "Half Day", cls: "bg-[#f4f0ff] text-[#6d4ce6]" },
+  ];
+  const badge = { present: <Badge value="approved" label="Present" />, absent: <Badge value="rejected" label="Absent" />, leave: <Badge value="pending" label="On Leave" />, half: <Badge value="on_leave" label="Half Day" /> };
   return (
-    <div>
-      <div className="mb-3 flex flex-wrap items-end gap-3">
-        <div className="w-[200px]"><Input label="Date" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
-        <Tabs value={filter} onChange={setFilter} tabs={[
-          { id: "all", label: `All (${all.length})` }, { id: "marked", label: `Marked (${count("marked")})` }, { id: "missing", label: `Not marked (${count("missing")})` },
-          { id: "late", label: `Late (${count("late")})` }, { id: "leave", label: `On leave (${count("leave")})` },
-        ]} />
+    <Panel title="Attendance" action={<div className="w-[180px]"><Input label="Date" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>}>
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+        {tiles.map((t) => (
+          <button key={t.k} aria-pressed={filter === t.k} onClick={() => setFilter(filter === t.k ? "all" : t.k)}
+            className={`rounded-lg p-3 text-center transition-shadow ${t.cls} ${filter === t.k ? "ring-2 ring-current" : ""}`}>
+            <div className="text-sm font-semibold">{t.label}</div><div className="text-2xl font-bold tabular-nums text-ink">{n(t.k)}</div>
+          </button>
+        ))}
       </div>
       <DataTable rows={rows} loading={q.isLoading || emps.isLoading} rowKey={(x) => x.e.id} onRowClick={(x) => setEdit({ employee: x.e, row: x.r })} columns={[
-        { key: "e", header: "Employee", cell: ({ e }) => <div><b>{e.full_name}</b><div className="text-xs text-subtle">{e.emp_code}</div></div> },
-        { key: "in", header: "In", cell: ({ r }) => fmtTime(r?.check_in) },
-        { key: "out", header: "Out", cell: ({ r }) => fmtTime(r?.check_out) },
-        { key: "h", header: "Hours", cell: ({ r }) => minutesToHours(r?.work_minutes) },
-        { key: "s", header: "Status", cell: ({ r, leave: lv }) => r
-          ? <div className="flex flex-wrap gap-1"><Badge value={r.status} />{r.is_late && <Badge value="rejected" label="Late" />}{r.is_wfh && <Badge value="wfh" label="WFH" />}{r.source === "manual" && <Badge value="draft" label="Edited by HR" />}</div>
-          : lv ? <Badge value="on_leave" label="On leave" /> : <span className="text-subtle">Not marked</span> },
-        { key: "a", header: "", className: "text-right", cell: ({ r }) => <span className="text-sm font-semibold text-primary">{r ? "Edit" : "Mark"}</span> },
+        { key: "e", header: "Employee", cell: ({ e }) => <div className="flex items-center gap-2"><Avatar name={e.full_name} url={e.avatar_url} size={32} /><b>{e.full_name}</b></div> },
+        { key: "s", header: "Status", cell: ({ r, kind }) => <span className="flex flex-wrap gap-1">{badge[kind as keyof typeof badge]}{r?.is_late && <Badge value="rejected" label="Late" />}{r?.is_wfh && <Badge value="wfh" label="WFH" />}{r?.source === "manual" && <Badge value="draft" label="Edited" />}</span> },
+        { key: "in", header: "Check In", cell: ({ r }) => fmtTime(r?.check_in) },
+        { key: "out", header: "Check Out", cell: ({ r }) => fmtTime(r?.check_out) },
       ]} />
+      <p className="mt-3 text-xs text-muted">Absent includes anyone who hasn't checked in. Click a row to mark or correct attendance; edits are audited.</p>
       {edit && <EditAttendanceModal employee={edit.employee} date={date} row={edit.row} onClose={() => setEdit(null)} />}
-    </div>
+    </Panel>
   );
 }
 
 export default function Attendance() {
   const { me, isManager, isHr } = useAuth();
-  const [tab, setTab] = useState<"mine" | "requests" | "team" | "company">(isHr ? "company" : "mine");
+  const [tab, setTab] = useTabParam<"mine" | "requests" | "team" | "company">(isHr ? "company" : "mine");
   const [month, setMonth] = useState(format(new Date(), "yyyy-MM"));
   const [teamDate, setTeamDate] = useState(todayISO());
   const [reg, setReg] = useState(false);
@@ -179,10 +189,10 @@ export default function Attendance() {
   }, { late: 0, wfh: 0 } as Record<string, number>);
 
   return (
-    <div>
-      <PageHeader title="Attendance" subtitle="Late after 15 min grace · under 4 h = half day · 4 WFH days a month"
+    tab === "company" && isHr ? <CompanyAttendance /> : <div>
+      <PageHeader title={isHr ? "My Attendance" : "Attendance"} subtitle="Late after 15 min grace · under 4 h = half day · 4 WFH days a month"
         actions={<Button variant="secondary" onClick={() => setReg(true)}>Request correction</Button>} />
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: "mine", label: "My attendance" }, { id: "requests", label: "My corrections" }, ...(isHr ? [{ id: "company" as const, label: "All employees" }] : isManager ? [{ id: "team" as const, label: "Team" }] : [])]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: "mine", label: "My attendance" }, { id: "requests", label: "My corrections" }, ...(!isHr && isManager ? [{ id: "team" as const, label: "Team" }] : [])]} />
 
       {tab === "mine" && (
         <div className="grid gap-5 lg:grid-cols-3">
@@ -231,7 +241,6 @@ export default function Attendance() {
           ]} />
         </div>
       )}
-      {tab === "company" && <CompanyAttendance />}
       {reg && <RegularizeModal open onClose={() => setReg(false)} />}
     </div>
   );

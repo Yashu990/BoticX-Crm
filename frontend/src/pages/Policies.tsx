@@ -1,17 +1,22 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Plus } from "lucide-react";
 import { rpc, supabase, unwrap } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { useAction } from "../lib/data";
+import { useAction, useTabParam } from "../lib/data";
 import { markdownToHtml } from "../lib/markdown";
 import { fmtDate } from "../lib/format";
-import { Badge, Button, Empty, Input, Modal, PageHeader, Spinner, Textarea } from "../components/ui";
+import { Badge, Button, DataTable, Empty, Input, Modal, PageHeader, Panel, Spinner, Tabs, Textarea } from "../components/ui";
+import { HolidayCalendar } from "../components/HolidayCalendar";
 
-interface Policy { id: string; code: string; title: string; summary: string | null; version: string; status: string; effective_date: string | null; next_review_date: string | null; content: string }
+interface Policy { id: string; code: string; title: string; summary: string | null; version: string; status: string; effective_date: string | null; next_review_date: string | null; content: string; updated_at: string; approved_at: string | null }
 
 export default function Policies() {
   const { me, isHr } = useAuth();
+  const { is } = useAuth();
+  const hrOnly = is("hr") && !is("super_admin");
+  const [tab, setTab] = useTabParam<"policies" | "holidays">("policies");
+  const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<Policy | null>(null);
   const [edit, setEdit] = useState<Policy | null>(null);
   const q = useQuery({ queryKey: ["policies"], queryFn: async () => unwrap(await supabase.from("policy_documents").select("*").order("sort_order")) as Policy[] });
@@ -26,10 +31,15 @@ export default function Policies() {
   const save = useAction(async (p: Policy) => unwrap(await supabase.from("policy_documents").update({ title: p.title, summary: p.summary, version: p.version, content: p.content, next_review_date: p.next_review_date || null, status: "draft" }).eq("id", p.id)),
     { success: "Saved as draft. Approve to publish.", invalidate: [["policies"]], onDone: () => setEdit(null) });
 
-  return (
-    <div>
-      <PageHeader title="Policies" subtitle="Read every policy and acknowledge it. New versions need a fresh acknowledgement." />
-      {q.isLoading ? <Spinner /> : !q.data?.length ? <Empty title="No policies published yet" /> : (
+  const body = (
+    <>
+      {hrOnly ? (tab === "holidays" ? <HolidayCalendar /> : (
+        <DataTable rows={q.data} loading={q.isLoading} rowKey={(p) => p.id} onRowClick={setOpen} empty={<Empty title="No policies yet" />} columns={[
+          { key: "n", header: "Policy Name", cell: (p) => <div><b>{p.title}</b><div className="text-xs text-muted">{p.code} · v{p.version}</div></div> },
+          { key: "u", header: "Last Updated", cell: (p) => fmtDate(p.updated_at) },
+          { key: "s", header: "Status", cell: (p) => <Badge value={p.status} label={p.status === "approved" ? "Published" : p.status === "draft" ? "Awaiting Director" : undefined} /> },
+        ]} />
+      )) : tab === "holidays" ? <HolidayCalendar /> : q.isLoading ? <Spinner /> : !q.data?.length ? <Empty title="No policies published yet" /> : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {q.data.map((p) => {
             const a = ackFor(p);
@@ -44,6 +54,21 @@ export default function Policies() {
           })}
         </div>
       )}
+
+    </>
+  );
+
+  return (
+    <div>
+      {hrOnly ? (
+        <Panel title="Policies & Holiday" action={tab === "policies" && <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Add Policy</Button>}>
+          <Tabs variant="underline" value={tab} onChange={setTab} tabs={[{ id: "policies", label: "Policies" }, { id: "holidays", label: "Holiday Calendar" }]} />
+          {body}
+        </Panel>
+      ) : <>
+        <PageHeader title="Policies" subtitle="Read every policy and acknowledge it. New versions need a fresh acknowledgement." />
+        {body}
+      </>}
 
       <Modal open={!!open} onClose={() => setOpen(null)} title={open ? `${open.code} · ${open.title}` : ""} wide>
         {open && (
@@ -60,6 +85,7 @@ export default function Policies() {
         )}
       </Modal>
 
+      {adding && <AddPolicyModal onClose={() => setAdding(false)} />}
       <Modal open={!!edit} onClose={() => setEdit(null)} title="Edit policy" wide>
         {edit && (
           <form className="grid gap-4 md:grid-cols-3" onSubmit={(e) => { e.preventDefault(); save.mutate(edit); }}>
@@ -73,5 +99,22 @@ export default function Policies() {
         )}
       </Modal>
     </div>
+  );
+}
+
+function AddPolicyModal({ onClose }: { onClose: () => void }) {
+  const [f, setF] = useState({ code: "", title: "", version: "1.0", summary: "", content: "" });
+  const save = useAction(async () => unwrap(await supabase.from("policy_documents").insert({ ...f, summary: f.summary || null, status: "draft", sort_order: 100 })),
+    { success: "Policy saved as draft. The Director approves it to publish.", invalidate: [["policies"]], onDone: onClose });
+  return (
+    <Modal open title="Add policy" onClose={onClose} wide>
+      <form className="grid gap-4 md:grid-cols-3" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
+        <Input label="Code" required value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} placeholder="HR-07" />
+        <Input className="md:col-span-2" label="Policy name" required value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Work From Home Policy" />
+        <Textarea className="md:col-span-3" label="Summary" value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} />
+        <Textarea className="md:col-span-3 font-mono" label="Content (Markdown)" required rows={14} value={f.content} onChange={(e) => setF({ ...f, content: e.target.value })} />
+        <div className="flex justify-end gap-2 md:col-span-3"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" loading={save.isPending}>Save draft</Button></div>
+      </form>
+    </Modal>
   );
 }

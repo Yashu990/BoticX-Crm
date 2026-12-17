@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Paperclip } from "lucide-react";
-import { endOfMonth, format } from "date-fns";
+import { Paperclip, Plus } from "lucide-react";
 import { openSignedFile, rpc, supabase, unwrap, uploadFile } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { useAction, useEmployees, useLeaveTypes } from "../lib/data";
+import { useAction, useEmployees, useLeaveTypes, useTabParam } from "../lib/data";
 import { fmtDate, todayISO } from "../lib/format";
-import { Badge, Button, Card, Checkbox, DataTable, Empty, Input, Modal, PageHeader, Select, Tabs, Textarea } from "../components/ui";
+import { Avatar, Badge, Button, Card, Checkbox, DataTable, Empty, Input, Modal, PageHeader, Panel, Select, Tabs, Textarea } from "../components/ui";
 import { useSummary } from "./Dashboard";
 
 function ApplyModal({ onClose }: { onClose: () => void }) {
@@ -75,48 +74,52 @@ function CompOffModal({ onClose }: { onClose: () => void }) {
 
 function AllLeave() {
   const types = useLeaveTypes();
-  const [status, setStatus] = useState("pending");
-  const [month, setMonth] = useState("");
+  const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
   const [decide, setDecide] = useState<{ row: any; approve: boolean } | null>(null);
   const [note, setNote] = useState("");
   const q = useQuery({
-    queryKey: ["leave", "all", status, month],
+    queryKey: ["leave", "all", status],
     queryFn: async () => {
-      let s = supabase.from("leave_requests").select("*, employees!leave_requests_employee_id_fkey(full_name, emp_code)").order("start_date", { ascending: false }).limit(500);
+      let s = supabase.from("leave_requests").select("*, employees!leave_requests_employee_id_fkey(full_name, emp_code, avatar_url)").order("start_date", { ascending: false }).limit(500);
       if (status) s = s.eq("status", status);
-      if (month) s = s.lte("start_date", format(endOfMonth(new Date(`${month}-01T00:00`)), "yyyy-MM-dd")).gte("end_date", `${month}-01`);
       return unwrap(await s) as any[];
     },
   });
-  const review = useAction(() => rpc("review_leave", { _request_id: decide!.row.id, _approve: decide!.approve, _note: note || null }),
-    { success: () => (decide?.approve ? "Leave approved" : "Leave rejected"), invalidate: [["leave"], ["hr_actions"], ["dashboard_summary"], ["overview_dashboard"]], onDone: () => { setDecide(null); setNote(""); } });
+  const review = useAction((approve: boolean) => rpc("review_leave", { _request_id: decide!.row.id, _approve: approve, _note: note || null }).then(() => approve),
+    { success: (ok) => (ok ? "Leave approved" : "Leave rejected"), invalidate: [["leave"], ["hr_actions"], ["dashboard_summary"], ["overview_dashboard"]], onDone: () => { setDecide(null); setNote(""); } });
   const t = search.trim().toLowerCase();
-  const rows = (q.data ?? []).filter((r) => !t || `${r.employees?.full_name} ${r.employees?.emp_code}`.toLowerCase().includes(t));
-  const typeName = (id: string) => types.data?.find((x) => x.id === id)?.code ?? "";
+  const rows = (q.data ?? []).filter((r) => !t || `${r.employees?.full_name} ${r.employees?.emp_code}`.toLowerCase().includes(t))
+    .sort((x, y) => Number(y.status === "pending") - Number(x.status === "pending"));
+  const typeName = (id: string) => types.data?.find((x) => x.id === id)?.name ?? "";
   return (
     <div>
-      <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_180px_180px]">
+      <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_180px]">
         <Input label="Search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Employee name or code" />
         <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)} options={[{ value: "", label: "All" }, ...["pending", "approved", "rejected", "cancelled"].map((x) => ({ value: x, label: x[0].toUpperCase() + x.slice(1) }))]} />
-        <Input label="Month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
       </div>
-      <DataTable rows={rows} loading={q.isLoading} rowKey={(r) => r.id} empty={<Empty title="No leave requests match" />} columns={[
-        { key: "e", header: "Employee", cell: (r) => <div><b>{r.employees?.full_name}</b><div className="text-xs text-subtle">{r.employees?.emp_code}</div></div> },
-        { key: "t", header: "Type", cell: (r) => <b>{typeName(r.leave_type_id)}</b> },
-        { key: "d", header: "Dates", cell: (r) => r.start_date === r.end_date ? fmtDate(r.start_date) : `${fmtDate(r.start_date, "dd MMM")} – ${fmtDate(r.end_date)}` },
-        { key: "n", header: "Days", cell: (r) => Number(r.days) },
-        { key: "r", header: "Reason", cell: (r) => <span className="line-clamp-2 max-w-xs">{r.reason ?? "—"}</span> },
-        { key: "doc", header: "Document", cell: (r) => r.attachment_path ? <button className="inline-flex min-h-11 items-center gap-1 text-primary hover:underline" onClick={() => openSignedFile("employee-documents", r.attachment_path)}><Paperclip className="h-4 w-4" /> View</button> : r.document_required ? <span className="text-amber-700">Missing</span> : "—" },
-        { key: "s", header: "Status", cell: (r) => <div><Badge value={r.status} />{r.review_note && <div className="mt-1 text-xs text-subtle">{r.review_note}</div>}</div> },
-        { key: "a", header: "", cell: (r) => r.status === "pending" ? <div className="flex gap-1"><Button onClick={() => setDecide({ row: r, approve: true })}>Approve</Button><Button variant="ghost" onClick={() => setDecide({ row: r, approve: false })}>Reject</Button></div> : null },
+      <DataTable rows={rows} loading={q.isLoading} rowKey={(r) => r.id} onRowClick={(r) => r.status === "pending" && setDecide({ row: r, approve: true })} empty={<Empty title="No leave requests" />} columns={[
+        { key: "e", header: "Employee", cell: (r) => <div className="flex items-center gap-2"><Avatar name={r.employees?.full_name} url={r.employees?.avatar_url} size={32} /><b>{r.employees?.full_name}</b></div> },
+        { key: "t", header: "Leave Type", cell: (r) => typeName(r.leave_type_id) },
+        { key: "d", header: "Dates", cell: (r) => r.start_date === r.end_date ? fmtDate(r.start_date, "dd MMM") : `${fmtDate(r.start_date, "dd")}–${fmtDate(r.end_date, "dd MMM")}` },
+        { key: "s", header: "Status", cell: (r) => <Badge value={r.status} /> },
+        { key: "a", header: "", className: "text-right", cell: (r) => r.status === "pending" ? <span className="text-sm font-semibold text-primary">Review</span> : null },
       ]} />
       {decide && (
-        <Modal open title={`${decide.approve ? "Approve" : "Reject"} leave · ${decide.row.employees?.full_name}`} onClose={() => setDecide(null)}>
-          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); review.mutate(undefined); }}>
-            <p className="text-sm text-muted">{typeName(decide.row.leave_type_id)} · {fmtDate(decide.row.start_date)} – {fmtDate(decide.row.end_date)} · {Number(decide.row.days)} day(s)</p>
-            <Textarea label={decide.approve ? "Note (optional)" : "Reason for rejecting"} required={!decide.approve} rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
-            <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={() => setDecide(null)}>Cancel</Button><Button type="submit" variant={decide.approve ? "primary" : "danger"} loading={review.isPending}>{decide.approve ? "Approve" : "Reject"}</Button></div>
+        <Modal open title={`Leave request · ${decide.row.employees?.full_name}`} onClose={() => setDecide(null)}>
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); review.mutate(true); }}>
+            <dl className="grid grid-cols-2 gap-2 text-sm">
+              <dt className="text-muted">Leave type</dt><dd>{typeName(decide.row.leave_type_id)}</dd>
+              <dt className="text-muted">Dates</dt><dd>{fmtDate(decide.row.start_date)} – {fmtDate(decide.row.end_date)} · {Number(decide.row.days)} day(s)</dd>
+              <dt className="text-muted">Reason</dt><dd>{decide.row.reason ?? "—"}</dd>
+              <dt className="text-muted">Document</dt><dd>{decide.row.attachment_path ? <button type="button" className="inline-flex items-center gap-1 text-primary hover:underline" onClick={() => openSignedFile("employee-documents", decide.row.attachment_path)}><Paperclip className="h-4 w-4" /> View</button> : decide.row.document_required ? <span className="text-amber-700">Missing</span> : "—"}</dd>
+            </dl>
+            <Textarea label="Note (required to reject)" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setDecide(null)}>Cancel</Button>
+              <Button type="button" variant="danger" loading={review.isPending && review.variables === false} onClick={() => (note.trim() ? review.mutate(false) : alert("Add a note to reject"))}>Reject</Button>
+              <Button type="submit" loading={review.isPending && review.variables === true}>Approve</Button>
+            </div>
           </form>
         </Modal>
       )}
@@ -124,9 +127,41 @@ function AllLeave() {
   );
 }
 
+function LeaveBalances() {
+  const types = useLeaveTypes();
+  const year = new Date().getFullYear();
+  const [search, setSearch] = useState("");
+  const q = useQuery({
+    queryKey: ["leave", "balances", year],
+    queryFn: async () => unwrap(await supabase.from("leave_balances").select("employee_id, leave_type_id, allocated, carried_forward, adjustment, used, available, employees(full_name, avatar_url, status)").eq("year", year)) as any[],
+  });
+  const shownTypes = (types.data ?? []).filter((t) => t.is_active && (q.data ?? []).some((b) => b.leave_type_id === t.id && Number(b.allocated) + Number(b.carried_forward) > 0));
+  const byEmp = new Map<string, { name: string; avatar: string | null; b: Record<string, any> }>();
+  for (const b of q.data ?? []) {
+    if (!["active", "on_notice"].includes(b.employees?.status)) continue;
+    const e = byEmp.get(b.employee_id) ?? { name: b.employees?.full_name as string, avatar: b.employees?.avatar_url as string | null, b: {} as Record<string, any> };
+    e.b[b.leave_type_id] = b; byEmp.set(b.employee_id, e);
+  }
+  const t = search.trim().toLowerCase();
+  const rows = [...byEmp.entries()].map(([id, v]) => ({ id, ...v })).filter((r) => !t || r.name?.toLowerCase().includes(t)).sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <div>
+      <div className="mb-3 max-w-sm"><Input label="Search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Employee name" /></div>
+      <DataTable rows={rows} loading={q.isLoading} rowKey={(r) => r.id} empty={<Empty title={`No ${year} balances`} hint="Allocate balances in Settings → Leave & Attendance Rules." />} columns={[
+        { key: "e", header: "Employee", cell: (r) => <div className="flex items-center gap-2"><Avatar name={r.name} url={r.avatar} size={32} /><b>{r.name}</b></div> },
+        ...shownTypes.map((lt) => ({ key: lt.id, header: lt.name, cell: (r: typeof rows[number]) => {
+          const b = r.b[lt.id];
+          return b ? <span><b className="tabular-nums">{Number(b.available)}</b><span className="text-muted"> / {Number(b.allocated) + Number(b.carried_forward) + Number(b.adjustment)}</span></span> : "—";
+        } })),
+      ]} />
+      <p className="mt-2 text-xs text-muted">Available / total for {year}.</p>
+    </div>
+  );
+}
+
 export default function Leave() {
   const { me, isHr } = useAuth();
-  const [tab, setTab] = useState<"requests" | "compoff" | "holidays" | "all">(isHr ? "all" : "requests");
+  const [tab, setTab] = useTabParam<"requests" | "compoff" | "holidays" | "all" | "balance">(isHr ? "all" : "requests");
   const [apply, setApply] = useState(false);
   const [comp, setComp] = useState(false);
   const types = useLeaveTypes();
@@ -157,9 +192,17 @@ export default function Leave() {
 
   const balances = summary.data?.my_leave_balances ?? [];
 
+  if (isHr && (tab === "all" || tab === "balance")) return (
+    <Panel title="Leave Management" action={<Button onClick={() => setApply(true)}><Plus className="h-4 w-4" /> Apply Leave</Button>}>
+      <Tabs variant="underline" value={tab} onChange={setTab} tabs={[{ id: "all", label: "Leave Requests" }, { id: "balance", label: "Leave Balance" }]} />
+      {tab === "all" ? <AllLeave /> : <LeaveBalances />}
+      {apply && <ApplyModal onClose={() => setApply(false)} />}
+    </Panel>
+  );
+
   return (
     <div>
-      <PageHeader title="Leave" subtitle={isHr ? "Everyone's leave, plus your own" : "Apply, track and cancel your leave"}
+      <PageHeader title={isHr ? "My Leave" : "Leave"} subtitle="Apply, track and cancel your leave"
         actions={<><Button variant="secondary" onClick={() => setComp(true)}>Request comp off</Button><Button onClick={() => setApply(true)}>Apply leave</Button></>} />
 
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
@@ -179,9 +222,8 @@ export default function Leave() {
         )}
       </div>
 
-      <Tabs value={tab} onChange={setTab} tabs={[...(isHr ? [{ id: "all" as const, label: "All employees" }] : []), { id: "requests", label: "My requests" }, { id: "compoff", label: "Comp off" }, { id: "holidays", label: "Holiday calendar" }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: "requests", label: "My requests" }, { id: "compoff", label: "Comp off" }, { id: "holidays", label: "Holiday calendar" }]} />
 
-      {tab === "all" && <AllLeave />}
 
       {tab === "requests" && (
         <DataTable rows={reqs.data} loading={reqs.isLoading} rowKey={(r) => r.id} empty={<Empty title="No leave requests yet" />} columns={[

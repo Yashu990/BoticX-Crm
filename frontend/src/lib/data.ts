@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { supabase, unwrap } from "./supabase";
 import { useToast } from "../components/ui";
 
@@ -61,3 +62,10 @@ export function useAction<A, R = unknown>(fn: (a: A) => Promise<R>, opts: { succ
 
 export const empName = (list: EmployeeLite[] | undefined, id?: string | null) =>
   list?.find((e) => e.id === id)?.full_name ?? "—";
+
+/** Tab state kept in the URL (?tab=...), so sidebar sub-items can open a tab directly. */
+export function useTabParam<T extends string>(fallback: T, name = "tab"): [T, (v: T) => void] {
+  const [sp, setSp] = useSearchParams();
+  const v = (sp.get(name) as T | null) ?? fallback;
+  return [v, (next: T) => { const n = new URLSearchParams(sp); n.set(name, next); setSp(n, { replace: true }); }];
+}

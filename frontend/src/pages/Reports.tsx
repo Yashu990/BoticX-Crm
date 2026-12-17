@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Download } from "lucide-react";
 import { rpc, supabase, unwrap } from "../lib/supabase";
+import { useAuth } from "../lib/auth";
+import HrReports from "./HrReports";
 import { fmtDate, fmtMoney, MONTHS } from "../lib/format";
 import { Badge, Button, Card, DataTable, Empty, ErrorNote, Input, PageHeader, Spinner, Stat, Tabs } from "../components/ui";
 
@@ -18,7 +20,7 @@ export function downloadCsv(name: string, header: string[], rows: (string | numb
 
 interface AttRow { employee_id: string; emp_code: string; full_name: string; department: string | null; region: string; working_days: number; present: number; half_day: number; absent: number; wfh: number; late_marks: number; paid_leave: number; unpaid_leave: number; leave_by_type: Record<string, number>; unmarked: number }
 
-function AttendanceReport() {
+export function AttendanceReport() {
   const now = new Date();
   const first = new Date(now.getFullYear(), now.getMonth(), 1);
   const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -63,7 +65,7 @@ function AttendanceReport() {
 
 interface RunRow { id: string; month: number; year: number; status: string; employee_count: number; total_gross: number; total_deductions: number; total_reimbursements: number; total_net: number; total_employer_cost: number; payment_date: string | null; payment_reference: string | null }
 
-function PayrollHistory() {
+export function PayrollHistory() {
   const q = useQuery({ queryKey: ["payroll", "history"], queryFn: async () => unwrap(await supabase.from("payroll_runs").select("*").order("year", { ascending: false }).order("month", { ascending: false }).limit(24)) as RunRow[] });
   const rows = q.data ?? [];
   const paid = rows.filter((r) => r.status === "paid");
@@ -128,7 +130,7 @@ function MonthColumns({ values, format }: { values: number[]; format: (v: number
   );
 }
 
-export default function Reports() {
+function ReportsStandard() {
   const [tab, setTab] = useState<"overview" | "attendance" | "payroll">("overview");
   return (
     <div>
@@ -232,4 +234,9 @@ function Overview() {
       </div>
     </div>
   );
+}
+
+export default function Reports() {
+  const { is } = useAuth();
+  return is("hr") && !is("super_admin") ? <HrReports /> : <ReportsStandard />;
 }

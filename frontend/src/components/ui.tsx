@@ -65,7 +65,18 @@ export function Stat({ label, value, hint, icon }: { label: string; value: React
   );
 }
 
-export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: ReactNode }[]; value: T; onChange: (v: T) => void }) {
+export function Tabs<T extends string>({ tabs, value, onChange, variant = "pill" }: { tabs: { id: T; label: ReactNode }[]; value: T; onChange: (v: T) => void; variant?: "pill" | "underline" }) {
+  if (variant === "underline") return (
+    <div role="tablist" className="mb-4 flex gap-6 overflow-x-auto border-b border-line-strong">
+      {tabs.map((t) => (
+        <button key={t.id} role="tab" aria-selected={value === t.id} onClick={() => onChange(t.id)}
+          className={clsx("-mb-px min-h-11 whitespace-nowrap border-b-2 text-sm font-semibold transition-colors duration-200 ease-brand",
+            value === t.id ? "border-primary text-primary" : "border-transparent text-muted hover:text-ink")}>
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div role="tablist" className="mb-5 flex gap-1 overflow-x-auto rounded-xl bg-surface p-1">
       {tabs.map((t) => (
@@ -76,6 +87,16 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: 
         </button>
       ))}
     </div>
+  );
+}
+
+/** Panel with a title row and an optional action on the right (HR screens). */
+export function Panel({ title, action, children, className }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={clsx("rounded-lg bg-white p-5 shadow-card", className)}>
+      {(title || action) && <div className="mb-4 flex flex-wrap items-center justify-between gap-3">{title && <h2 className="text-lg font-bold text-ink">{title}</h2>}{action}</div>}
+      {children}
+    </section>
   );
 }
 

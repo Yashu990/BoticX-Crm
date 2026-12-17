@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Eye, FileDown, Mail, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { callFunction, openSignedFile, rpc, supabase, unwrap } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { useAction, useEmployees, empName } from "../lib/data";
+import { useAction, useEmployees, useTabParam, empName } from "../lib/data";
 import { fmtDate, fmtDateTime, fmtMoney, MONTHS, todayISO } from "../lib/format";
 import { Badge, Button, Card, DataTable, Empty, Input, Modal, PageHeader, Select, Stat, Tabs, useToast } from "../components/ui";
 import { PayslipView, type Payslip } from "./Payslips";
@@ -133,7 +133,7 @@ function InputsBanner({ month, year }: { month: number; year: number }) {
 export default function Payroll() {
   const { is } = useAuth();
   const runner = is("super_admin", "accounts");
-  const [tab, setTab] = useState<"runs" | "adjustments">("runs");
+  const [tab, setTab] = useTabParam<"runs" | "adjustments">("runs");
   const [open, setOpen] = useState<Run | null>(null);
   const [gen, setGen] = useState(false);
   const now = new Date();

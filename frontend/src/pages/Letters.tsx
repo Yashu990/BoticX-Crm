@@ -40,8 +40,8 @@ export function IssueLetterModal({ employeeId, onClose }: { employeeId?: string;
   );
 }
 
-export default function Letters() {
-  const [tab, setTab] = useState<"issued" | "templates">("issued");
+export default function Letters({ embedded = false }: { embedded?: boolean }) {
+  const [tab, setTab] = useState<"issued" | "templates">(embedded ? "templates" : "issued");
   const [issue, setIssue] = useState(false);
   const [view, setView] = useState<any>(null);
   const emps = useEmployees(true);
@@ -49,9 +49,16 @@ export default function Letters() {
 
   return (
     <div>
-      <PageHeader title="Letters" subtitle="Offer, appointment, NDA, confirmation and relieving letters filled from employee data"
-        actions={<Button onClick={() => setIssue(true)}><Plus className="h-4 w-4" /> Issue letter</Button>} />
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: "issued", label: "Issued letters" }, { id: "templates", label: "Templates" }]} />
+      {embedded ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <Tabs value={tab} onChange={setTab} tabs={[{ id: "templates", label: "Letter templates" }, { id: "issued", label: "Issued letters" }]} />
+          <Button variant="secondary" onClick={() => setIssue(true)}><Plus className="h-4 w-4" /> Issue letter</Button>
+        </div>
+      ) : <>
+        <PageHeader title="Letters" subtitle="Offer, appointment, NDA, confirmation and relieving letters filled from employee data"
+          actions={<Button onClick={() => setIssue(true)}><Plus className="h-4 w-4" /> Issue letter</Button>} />
+        <Tabs value={tab} onChange={setTab} tabs={[{ id: "issued", label: "Issued letters" }, { id: "templates", label: "Templates" }]} />
+      </>}
       {tab === "issued" ? (
         <DataTable rows={q.data} loading={q.isLoading} rowKey={(r) => r.id} onRowClick={setView} empty={<Empty title="No letters issued yet" />} columns={[
           { key: "e", header: "Employee", cell: (r) => <b>{empName(emps.data, r.employee_id)}</b> },
